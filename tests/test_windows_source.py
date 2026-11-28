@@ -37,6 +37,15 @@ class InterpreterTests(unittest.TestCase):
         with self.supported():
             gate.require_environment()
 
+    def test_frozen_build_rejects_unsigned_identity_and_injected_tls_data(self):
+        with tempfile.TemporaryDirectory() as directory, self.supported(), patch.object(
+                gate.sysconfig, 'get_path', return_value=directory):
+            with self.assertRaisesRegex(RuntimeError, 'no verified official'):
+                gate.require_frozen_build_environment()
+            (Path(directory) / 'codex-rejected-cas.pem').touch()
+            with self.assertRaisesRegex(RuntimeError, 'Codex-modified TLS'):
+                gate.require_frozen_build_environment()
+
     def test_rejects_all_wrong_runtime_dimensions(self):
         cases = [(gate.sys, 'platform', 'linux'), (gate.sys, 'implementation', SimpleNamespace(name='pypy')),
                  (gate.sys, 'version_info', (3,12,13)), (gate.sys, 'version_info', (3,12,15)),

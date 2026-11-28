@@ -1,4 +1,5 @@
 """Read-only interpreter gate for the current Windows desktop source candidate."""
+from pathlib import Path
 import platform
 import struct
 import sys
@@ -15,6 +16,15 @@ def require_environment():
         raise RuntimeError('Requires standard CPython 3.12.14 Windows x64 (not ARM64 or free-threaded).')
     if sys.getwindowsversion().build < 22000:
         raise RuntimeError('Requires Windows 11 build 22000 or newer.')
+
+
+def require_frozen_build_environment():
+    require_environment()
+    stdlib = Path(sysconfig.get_path('stdlib'))
+    if (stdlib / 'codex-rejected-cas.pem').exists():
+        raise RuntimeError('Codex-modified TLS runtime is unsupported for frozen builds.')
+    # PSF 3.12.14 is source-only; no official Windows binary digest exists.
+    raise RuntimeError('Frozen build blocked: no verified official CPython 3.12.14 Windows x64 binary digest.')
 
 
 def main():

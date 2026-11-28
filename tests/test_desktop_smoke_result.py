@@ -82,7 +82,7 @@ class DesktopSmokeResultTests(unittest.TestCase):
             window = SimpleNamespace(events=SimpleNamespace(_pywebviewready=ready, loaded=ready,
                                                              closing=Event()), destroy=Mock())
             observation = {'ready': True, 'bridge': True, 'status': 'Ready',
-                           'verifySourceRaster': True, 'saveLegacyCopy': True}
+                           'verifySourceRaster': False, 'saveLegacyCopy': True}
             observation.update(appearance_methods or {})
             window.evaluate_js = Mock(return_value=observation)
             if startup_error:
@@ -209,13 +209,13 @@ class DesktopSmokeResultTests(unittest.TestCase):
         self.assertEqual(report['finalization']['workers_alive'], 0)
 
     def test_appearance_methods_required_for_reported_startup(self):
-        for name in ('verifySourceRaster', 'saveLegacyCopy'):
+        for name, value in (('verifySourceRaster', True), ('saveLegacyCopy', False)):
             with self.subTest(method=name):
-                report = self.assert_failed(appearance_methods={name: False})
+                report = self.assert_failed(appearance_methods={name: value})
                 self.assertEqual(report['startup_status'], 'failed')
                 self.assertEqual(report['smoke_failures'], ['startup_failed'])
                 self.assertTrue(report['observations']['bridge'])
-                self.assertIs(report['observations'][name], False)
+                self.assertIs(report['observations'][name], value)
                 self.assertTrue(report['webview_cleanup']['runtime_cache_removed'])
 
     def test_job_is_acquired_before_server_creation_and_native_startup(self):

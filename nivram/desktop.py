@@ -164,11 +164,6 @@ class DesktopApi:
                 self._pending_recovery = None
             return result
 
-    def verify_source_raster(self, original, rendered, digest, crop, background, session_token):
-        from .source_raster import verify_source_raster
-        self._authorize_optical_setup(session_token)
-        return verify_source_raster(original, rendered, digest, crop, background)
-
     def save_legacy_copy(self, document, session_token):
         import webview
         self._authorize_optical_setup(session_token)
@@ -575,8 +570,8 @@ def main(argv=None):
                     if result:
                         report['observations'] = result
                     if result and result.get('ready') and result.get('bridge'):
-                        if result.get('verifySourceRaster') is not True or result.get('saveLegacyCopy') is not True:
-                            raise RuntimeError('Native source appearance operations are unavailable.')
+                        if result.get('verifySourceRaster') is not False or result.get('saveLegacyCopy') is not True:
+                            raise RuntimeError('Unexpected native source appearance bridge configuration.')
                         policy_state = policy.snapshot()
                         if policy_state['status'] != 'installed':
                             raise RuntimeError('Native request protection did not initialize.')

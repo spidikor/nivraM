@@ -9,7 +9,7 @@ installation, shortcut, project, profile or legacy `.venv` is migrated or remove
 
 Use standard **CPython 3.12.14 Windows x64**, on Windows 11 build 22000 or newer.
 ARM64, 32-bit, free-threaded Python and different patch releases are rejected.
-Install the exact interpreter through the ordinary approved route if missing.
+Frozen packaging is blocked for this pin. The Python Software Foundation publishes [3.12.14 as source only](https://www.python.org/downloads/release/python-31214/). The source setup check verifies version and architecture only. Releasing a Windows executable requires a separately approved interpreter artifact and trusted digest.
 The Python launcher `py -3.12` is tried first, then `python` on PATH; both are checked.
 A verified exact interpreter can instead call `scripts/windows_source.py` directly.
 Microsoft Edge WebView2 Runtime and trusted-system regular Arial are prerequisites.

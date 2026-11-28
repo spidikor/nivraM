@@ -6,7 +6,7 @@ import re
 import struct
 import zlib
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 
 def _static_png(encoded, max_bytes, max_pixels):
@@ -59,7 +59,9 @@ def verify_source_raster(original, rendered, digest, crop, background):
         if alpha_range[0] != 0:
             raise ValueError('The crop contains no transparent background.')
     elif background == 'opaque-white':
-        if alpha_range != (255, 255) or not any(p == (255, 255, 255, 255) for p in expected.get_flattened_data()):
+        red, green, blue, _ = expected.split()
+        minimum_rgb = ImageChops.darker(ImageChops.darker(red, green), blue)
+        if alpha_range != (255, 255) or minimum_rgb.getextrema()[1] != 255:
             raise ValueError('The crop does not support an opaque white background.')
     else:
         raise ValueError('The source background is unverified.')

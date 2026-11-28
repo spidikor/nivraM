@@ -115,17 +115,9 @@
       <button id="export-svg-button" class="secondary-full" type="button" aria-describedby="svg-export-help">Export SVG artwork</button>
       <p id="svg-export-help" class="muted">Scalable 2D vector artwork using the same width, margins and background settings. Light-theme ink; no cleanup or embedded molecular record. Visual elements still reveal the structure. Save a project or MOL for editable chemistry.</p>
       <details id="source-appearance-panel" hidden><summary>Original crop appearance</summary>
-        <p id="source-appearance-status" aria-live="polite"></p>
-        <label for="source-original">Original PNG</label><input id="source-original" type="file" accept="image/png">
-        <label for="source-evidence">Independent placement evidence</label><input id="source-evidence" type="file" accept=".json,application/json">
-        <label class="check-label"><input id="source-attest" type="checkbox"> I verified the producer and its assignments to this drawing.</label>
-        <button id="source-verify" type="button">Verify original crop</button>
-        <button id="source-preview" type="button" disabled>Inspect calibrated image</button>
-        <button id="source-png" type="button" disabled>Export source-size PNG</button>
-        <button id="source-svg" type="button" disabled>Export source-size SVG</button>
+        <p>Original crop verification and source-size exports are unavailable in this build.</p>
         <button id="source-legacy" type="button">Save canonical legacy copy</button>
       </details>
-      <dialog id="source-preview-dialog"><p id="source-preview-size"></p><div style="overflow:auto;max-height:64vh;max-width:75vw"><img id="source-preview-image" alt="Calibrated drawing at the original crop scale"></div><button id="source-preview-close" type="button">Close</button></dialog>
       <button id="export-mol-button" class="secondary-full">Export 2D MOL</button>
     </section>
     <section class="appearance-panel"><h2>Drawing appearance</h2><p class="muted">Reference-informed starting preset.</p>

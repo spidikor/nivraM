@@ -6,8 +6,7 @@ import os
 import platform
 import subprocess
 import sys
-import sysconfig
-import struct
+from check_environment import require_frozen_build_environment
 from datetime import datetime, timezone
 from build_evidence import source_manifest, verify_lock, write_dependency_evidence, FONTS
 from signed_rdkit_evidence import verify_installed
@@ -17,10 +16,7 @@ sys.path.insert(0, str(ROOT))
 
 
 def main():
-    if sys.platform != 'win32':
-        raise SystemExit('Windows-native builds require Windows.')
-    if sys.implementation.name != 'cpython' or sys.version_info[:3] != (3, 12, 14) or sysconfig.get_platform() != 'win-amd64' or struct.calcsize('P') != 8:
-        raise SystemExit('This candidate requires the tested CPython 3.12.14 Windows x64 build runtime.')
+    require_frozen_build_environment()
     verify_lock(ROOT)
     signed_before = verify_installed(ROOT)
     source_before = source_manifest(ROOT)
