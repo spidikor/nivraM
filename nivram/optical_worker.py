@@ -308,6 +308,193 @@ def model_input_image(image):
     return ImageOps.autocontrast(ImageOps.invert(gray)).convert('RGB')
 
 
+def located_ions(prediction, gap):
+    """Each side must contain exactly one unbonded monatomic ion, with opposite charges."""
+    if not isinstance(prediction, dict):
+        return None
+    import numpy as np
+    atoms = prediction.get('atoms', [])
+    if not isinstance(atoms, list) or len(atoms) != 2 or prediction.get('bonds') != []:
+        return None
+    sides = {}
+    for atom in atoms:
+        if not isinstance(atom, dict) or not isinstance(atom.get('atom_symbol'), str):
+            return None
+        label = re.fullmatch(r'\[([A-Z][a-z]?)([+-])\]', atom.get('atom_symbol', ''))
+        x = atom.get('x')
+        if label is None or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, numbers.Real) or not 0 <= v <= 1 for v in (x, atom.get('y'))):
+            return None
+        if x < gap[0]:
+            side = 'left'
+        elif x > gap[1]:
+            side = 'right'
+        else:
+            return None
+        if side in sides:
+            return None
+        sides[side] = label.groups()
+    if len(sides) != 2 or sides['left'][1] == sides['right'][1]:
+        return None
+    return sides
+
+
+def ion_layout(predictor, pixels):
+    """Use the pinned transform's actual padded ink crop and a single wide empty band."""
+    import numpy as np
+    height, width = pixels.shape[:2]
+    if width < 2 * height:
+        return None
+    if not hasattr(predictor, 'transform'):
+        return None
+    transforms = list(predictor.transform.transforms)
+    if len(transforms) < 2 or type(transforms[0]).__name__ != 'CropWhite' or type(transforms[1]).__name__ != 'Resize':
+        return None
+    cropped = transforms[0](image=pixels, keypoints=[])['image']
+    h, w = cropped.shape[:2]
+    if w < 2 * h or max(w,h) > MAX_EDGE + 16:
+        return None
+    ink_columns = np.flatnonzero(np.any(cropped < 255, axis=(0,2)))
+    breaks = np.flatnonzero(np.diff(ink_columns) - 1 >= max(1, h // 2))
+    if len(breaks) != 1:
+        return None
+    i = int(breaks[0])
+    gap = (float(ink_columns[i]+1)/w, float(ink_columns[i+1])/w)
+    return cropped, gap, transforms[1:]
+
+
+def read_ion_glyph(crop, gap, side, charge):
+    """Cross-check one isolated, single-letter ion against built-in vector glyphs."""
+    import cv2
+    import numpy as np
+    width = crop.shape[1]
+    split = round(width * sum(gap) / 2)
+    band = crop[:, :split] if side == 'left' else crop[:, split:]
+    gray = cv2.cvtColor(band, cv2.COLOR_RGB2GRAY)
+    _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+    count, component, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    if count != 3:
+        return None
+    # Otsu can omit a pale isotope or annotation. Count even the faintest nonwhite
+    # RGB support. A detached region or a bridge between letter and charge makes
+    # this limited two-component interpretation unusable.
+    visible = np.any(band < 255, axis=2).astype('uint8')
+    visible_count, groups = cv2.connectedComponents(visible, connectivity=8)
+    if visible_count != 3:
+        return None
+    for i in (1, 2):
+        assigned = np.unique(component[(groups == i) & (component != 0)])
+        if len(assigned) != 1:
+            return None
+    letter, mark = sorted(range(1, count), key=lambda i: stats[i, cv2.CC_STAT_HEIGHT], reverse=True)
+    x, y, w, h, _ = stats[letter]
+    mx, my, mw, mh, _ = stats[mark]
+    if h < 12 or my + mh / 2 >= y + h / 2 or mx < x + w or mh >= h or mw >= w:
+        return None
+    sign = component[my:my+mh, mx:mx+mw] == mark
+    if charge == '-':
+        if mw < 2 * mh or sign.mean() < 0.65:
+            return None
+    else:
+        if not 0.6 <= mw / mh <= 1.6 or sign.mean(axis=0).max() < 0.8 or sign.mean(axis=1).max() < 0.8 or sign.mean() >= 0.8:
+            return None
+    def silhouette(mask):
+        bx, by, bw, bh = cv2.boundingRect(mask)
+        return cv2.resize(mask[by:by+bh, bx:bx+bw], (40, 60), interpolation=cv2.INTER_AREA) > 127
+    image = silhouette((component == letter).astype('uint8') * 255)
+    votes = []
+    for face in (cv2.FONT_HERSHEY_SIMPLEX, cv2.FONT_HERSHEY_DUPLEX, cv2.FONT_HERSHEY_TRIPLEX):
+        scores = []
+        for symbol in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
+            best = 0.0
+            for thickness in (2, 4, 6, 8):
+                canvas = np.zeros((100, 110), dtype=np.uint8)
+                cv2.putText(canvas, symbol, (8, 78), face, 2.7, 255, thickness, cv2.LINE_AA)
+                shape = silhouette(canvas)
+                match = np.count_nonzero(image & shape) / np.count_nonzero(image | shape)
+                best = max(best, match)
+            scores.append((best, symbol))
+        scores.sort(reverse=True)
+        if scores[0][0] >= 0.55 and scores[0][0] - scores[1][0] >= 0.08:
+            votes.append(scores[0][1])
+    return next((value for value in votes if votes.count(value) >= 2), None)
+
+
+def predict_depiction(predictor, pixels):
+    try:
+        layout = ion_layout(predictor, pixels)
+    except (ValueError, RuntimeError, TypeError, AttributeError, KeyError):
+        layout = None
+    primary = predictor.predict_image(pixels, return_atoms_bonds=layout is not None, return_confidence=True)
+    if layout is None:
+        return primary
+    crop, gap, remainder = layout
+    before = located_ions(primary, gap)
+    if before is None:
+        return primary
+
+    # A square frame gives the converter a physically isotropic coordinate system.
+    # The padded crop spans the full width in both views. Its x coordinate and the
+    # measured empty band therefore have the same normalized meaning in both.
+    import albumentations as A
+    import numpy as np
+    height, width = crop.shape[:2]
+    top = (width-height)//2
+    square = np.pad(crop, ((top,width-height-top),(0,0),(0,0)),constant_values=255)
+    original = predictor.transform
+    try:
+        predictor.transform = A.Compose(remainder, keypoint_params=A.KeypointParams(format='xy',remove_invisible=False))
+        alternate = predictor.predict_image(square, return_atoms_bonds=True, return_confidence=True)
+    except Exception:
+        return primary
+    finally:
+        predictor.transform = original
+    if not isinstance(alternate, dict) or not alternate.get('molfile') or not alternate.get('smiles'):
+        return primary
+    after = located_ions(alternate, gap)
+    if after is None or any(before[side][1] != after[side][1] for side in before):
+        return primary
+    if sum(before[side][0] != after[side][0] for side in before) != 1:
+        return primary
+    # An optional second view must not replace a usable primary with malformed
+    # text or a molfile inconsistent with its two spatially verified labels.
+    try:
+        from rdkit import Chem
+        validated_prediction(alternate, '')
+        expected = sorted('[' + element + charge + ']' for element, charge in after.values())
+        if sorted(alternate['smiles'].split('.')) != expected:
+            return primary
+        mol = Chem.MolFromMolBlock(alternate['molfile'], sanitize=True, removeHs=False)
+        if mol is None or mol.GetNumAtoms() != 2 or mol.GetNumBonds() or not mol.GetNumConformers():
+            return primary
+        atoms = sorted(mol.GetAtoms(), key=lambda atom: mol.GetConformer().GetAtomPosition(atom.GetIdx()).x)
+        labels = [Chem.MolFragmentToSmiles(mol, atomsToUse=[atom.GetIdx()]) for atom in atoms]
+        if labels != ['[' + ''.join(after[side]) + ']' for side in ('left','right')]:
+            return primary
+    except (OpticalWorkerError, ValueError, RuntimeError, TypeError, AttributeError):
+        return primary
+    # Verify the converter emitted the alternate's actual square-frame locations.
+    ordered = sorted(alternate['atoms'], key=lambda atom: atom['x'])
+    for raw, atom in zip(ordered, atoms):
+        pos = mol.GetConformer().GetAtomPosition(atom.GetIdx())
+        if abs(pos.x - 10 * raw['x']) > 0.00006 or abs(pos.y - (1 - 10 * raw['y'])) > 0.00006:
+            return primary
+    side = next(position for position in before if before[position] != after[position])
+    baseline, proposed = before[side], after[side]
+    try:
+        observed = read_ion_glyph(crop, gap, side, baseline[1])
+    except Exception:
+        observed = None
+    if observed == baseline[0]:
+        return primary
+    if observed != proposed[0]:
+        failure('invalid_prediction', 'Conflicting optical identities for the ' + side
+                + ' ion: [' + ''.join(baseline) + '] or [' + ''.join(proposed)
+                + ']. The source glyph could not resolve them.')
+    # Keep the entire alternate response, including its own coordinates, bonds and
+    # confidence. Never transfer an element label onto another view's atom index.
+    return alternate
+
+
 def recognize(png, input_sha256, model_path):
     # Keep the reviewed crop and its provenance hash intact. Only the tensor
     # supplied to the predictor uses the normalized contrast and polarity.
@@ -325,7 +512,9 @@ def recognize(png, input_sha256, model_path):
         predictor = load_predictor(stream, torch_module=torch)
         import numpy as np
         try:
-            prediction = predictor.predict_image(np.asarray(image), return_atoms_bonds=False, return_confidence=True)
+            prediction = predict_depiction(predictor, np.asarray(image))
+        except OpticalWorkerError:
+            raise
         except Exception:
             failure('inference_failed', 'Local optical recognition failed to produce a structure.')
     return validated_prediction(prediction, input_sha256)

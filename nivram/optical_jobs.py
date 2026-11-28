@@ -111,7 +111,7 @@ class OpticalJobs:
     def recognize(self, data, job_id, *, timeout=WALL_SECONDS, _cancellation_token=None):
         if not _positive_seconds(timeout, WALL_SECONDS):
             raise ValueError('Local recognition must use a time limit of at most 90 seconds.')
-        deadline = time.monotonic() + timeout
+        started = time.monotonic()
         if not isinstance(job_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{8,80}', job_id):
             raise ValueError('Invalid optical recognition job identifier.')
         if not isinstance(data, bytes) or not 0 < len(data) <= MAX_PNG_BYTES:
@@ -131,7 +131,7 @@ class OpticalJobs:
         try:
             def remaining_time():
                 self._supervisor.check_cancelled(token)
-                remaining = deadline - time.monotonic()
+                remaining = timeout - (time.monotonic() - started)
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired(['local-structure-recognition'], timeout)
                 return remaining

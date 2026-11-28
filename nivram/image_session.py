@@ -313,10 +313,10 @@ class ImageImportSession:
         return candidate
 
     def recognize(self, job_id, request_id, rect):
-        deadline = time.monotonic() + WALL_SECONDS
+        started = time.monotonic()
 
         def remaining_time():
-            remaining = deadline - time.monotonic()
+            remaining = WALL_SECONDS - (time.monotonic() - started)
             if remaining <= 0:
                 raise ValueError('Local structure recognition reached its time limit. The drawing is unchanged.')
             return remaining

@@ -382,6 +382,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,UnicodeError,RecursionError):return self._send(400,{'error':'Invalid JSON.'})
         route=urlsplit(self.path).path
         try:
+            if route=='/api/source-glyph-outlines':
+                from .source_outlines import source_glyph_outlines
+                return self._send(200,source_glyph_outlines(data))
             if route=='/api/populations/evaluate':
                 return self._send(200,self.server.population_jobs.evaluate(data))
             if route=='/api/populations/cancel':

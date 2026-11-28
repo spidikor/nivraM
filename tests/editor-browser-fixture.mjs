@@ -11,7 +11,7 @@ const runtimeProbe=spawnSync(python,['-B','-c',"import json,sys,sysconfig;from p
 assert.ifError(runtimeProbe.error);assert.equal(runtimeProbe.status,0,runtimeProbe.stderr);
 const runtime=JSON.parse(runtimeProbe.stdout);
 async function bounded(promise,ms,label){let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label)),ms);})]);}finally{clearTimeout(timer);}}
-export async function productionEditor(t,{externalRequests=null,viewport={width:1366,height:768},deviceScaleFactor=1}={}){
+export async function productionEditor(t,{externalRequests=null,viewport={width:1366,height:768},deviceScaleFactor=1,launchBrowser=testBrowser}={}){
   const browserCleanups=[];
   const browserContext={after(callback){browserCleanups.push(callback);},diagnostic(...args){return t.diagnostic(...args);}};
   const launch="import sys,threading\nfrom nivram.server import make_server\ns=make_server(0)\nt=threading.Thread(target=s.serve_forever)\nt.start()\nprint(f'http://127.0.0.1:{s.server_port}/',flush=True)\ntry: sys.stdin.readline()\nfinally:\n s.shutdown()\n s.server_close()\n t.join(5)\n";
@@ -30,7 +30,7 @@ export async function productionEditor(t,{externalRequests=null,viewport={width:
     }
   });
   const origin=await bounded(new Promise((resolve,reject)=>{let out='';child.once('error',reject);child.once('exit',c=>reject(new Error(`Chemistry server exited ${c}: ${stderr}`)));child.stdout.on('data',b=>{out+=b;const m=out.match(/http:\/\/127\.0\.0\.1:\d+\//);if(m)resolve(m[0]);});}),20000,'Chemistry server startup timed out.');
-  const browser=await testBrowser(browserContext);
+  const browser=await launchBrowser(browserContext);
   const context=await browser.newContext({viewport,deviceScaleFactor});
   const page=await context.newPage(),errors=[];
   page.on('crash',()=>t.diagnostic('The owned editor test page reported a browser crash.'));

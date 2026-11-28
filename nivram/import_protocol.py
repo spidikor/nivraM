@@ -212,8 +212,17 @@ def validate_prepared_result(value, *, mode):
         validate_receipt(value['populationState'], graph)
     if mode == 'batch':
         project = value['project']
-        _require(isinstance(project, dict) and project.get('schema') == 'nivram/1'
-                 and not set(project) - {'schema', 'version', 'graph', 'style', 'export', 'analysis'})
+        _require(isinstance(project, dict) and project.get('schema') in ('nivram/1', 'nivram/2'))
+        allowed = {'schema', 'version', 'graph', 'style', 'export', 'analysis'}
+        if project['schema'] == 'nivram/2':
+            from .source_appearance import validate_appearance
+            _require('sourceAppearance' in project)
+            allowed.add('sourceAppearance')
+            def check_basis(basis):
+                validate_graph_fields(basis['graph'])
+                checked_style(basis['style'])
+            validate_appearance(project, check_basis)
+        _require(not set(project) - allowed)
         _require(project['graph'] == graph and checked_style(project.get('style')) == scene['style'])
         checked_export(project.get('export', {'width': 2000, 'marginMode': 'percent', 'margin': 2}))
         _require(len(json.dumps(project, ensure_ascii=False, allow_nan=False, indent=2).encode()) <= MAX_SOURCE_BYTES)

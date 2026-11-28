@@ -114,6 +114,18 @@
       <p id="export-result" class="export-result" aria-live="polite">Up to 9999 px wide. No automatic cleanup.</p>
       <button id="export-svg-button" class="secondary-full" type="button" aria-describedby="svg-export-help">Export SVG artwork</button>
       <p id="svg-export-help" class="muted">Scalable 2D vector artwork using the same width, margins and background settings. Light-theme ink; no cleanup or embedded molecular record. Visual elements still reveal the structure. Save a project or MOL for editable chemistry.</p>
+      <details id="source-appearance-panel" hidden><summary>Original crop appearance</summary>
+        <p id="source-appearance-status" aria-live="polite"></p>
+        <label for="source-original">Original PNG</label><input id="source-original" type="file" accept="image/png">
+        <label for="source-evidence">Independent placement evidence</label><input id="source-evidence" type="file" accept=".json,application/json">
+        <label class="check-label"><input id="source-attest" type="checkbox"> I verified the producer and its assignments to this drawing.</label>
+        <button id="source-verify" type="button">Verify original crop</button>
+        <button id="source-preview" type="button" disabled>Inspect calibrated image</button>
+        <button id="source-png" type="button" disabled>Export source-size PNG</button>
+        <button id="source-svg" type="button" disabled>Export source-size SVG</button>
+        <button id="source-legacy" type="button">Save canonical legacy copy</button>
+      </details>
+      <dialog id="source-preview-dialog"><p id="source-preview-size"></p><div style="overflow:auto;max-height:64vh;max-width:75vw"><img id="source-preview-image" alt="Calibrated drawing at the original crop scale"></div><button id="source-preview-close" type="button">Close</button></dialog>
       <button id="export-mol-button" class="secondary-full">Export 2D MOL</button>
     </section>
     <section class="appearance-panel"><h2>Drawing appearance</h2><p class="muted">Reference-informed starting preset.</p>
@@ -220,6 +232,7 @@
   <p id="image-import-limit"></p><h3>Select components</h3><div id="image-import-components" class="image-import-components"></div>
   <button id="image-import-preview" disabled>Preview selected components</button>
   <details open><summary>Warnings and omissions</summary><ul id="image-import-warnings"></ul></details>
+  <div id="image-import-appearance-choice" hidden><label class="check-label"><input id="image-import-appearance" type="checkbox"> Keep measured ink regions from this crop in a version 2 project</label></div>
   <label class="check-label"><input id="image-import-acknowledge" type="checkbox" disabled><span>I reviewed every selected component against the source, including charges, stereochemistry and stated limitations. Whether metadata, supplied text or an optical proposal matches the image is not independently verified.</span></label>
   <div class="dialog-buttons"><button id="image-import-cancel">Cancel</button><button id="image-import-accept" class="primary" disabled>Import reviewed components</button></div>
 </dialog>

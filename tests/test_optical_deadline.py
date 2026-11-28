@@ -104,6 +104,13 @@ class OpticalDeadlineTests(unittest.TestCase):
         self.assertEqual(result['inputSha256'], hashlib.sha256(self.data).hexdigest())
         self.assertIsNone(self.jobs._active)
 
+    def test_unchanged_fractional_clock_never_increases_worker_budget(self):
+        self.clock.now = 38.985
+        with patch.object(self.jobs._supervisor, 'run',
+                          side_effect=[self.engine_result(), self.validation_result()]) as run:
+            self.jobs.recognize(self.data, 'deadline_equal_readings')
+        self.assertEqual([call.kwargs['timeout_seconds'] for call in run.call_args_list], [90.0, 90.0])
+
     def test_invalid_timeout_rejected_before_preprocessing_or_spawn(self):
         for timeout in (0, -1, 90.001, 300, True, float('inf'), float('nan'), '90'):
             with self.subTest(timeout=timeout), \
@@ -187,6 +194,12 @@ class ImageOpticalDeadlineTests(unittest.TestCase):
             self.clock.advance(seconds)
             return result
         self.session._preview_jobs.preview.side_effect = region
+
+    def test_unchanged_fractional_clock_never_increases_preview_handoff_budget(self):
+        self.clock.now = 38.985
+        result = self.recognize()
+        self.assertEqual(result['status'], 'recognized')
+        self.assertEqual(self.optical.recognize.call_args.kwargs['timeout'], 90.0)
 
     def test_preview_time_reduces_remaining_recognition_budget(self):
         self.timed_preview(24)

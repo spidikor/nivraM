@@ -1,3 +1,5 @@
+import {legacyProjectCopy} from './source-appearance.mjs';
+import {captureReviewedAppearance} from './source-appearance-capture.mjs';
 import {sourceBinding} from './conformer-source.mjs';
 import {cloneData,validateProject} from './document.mjs';
 import {createJobController} from './jobs.mjs';
@@ -138,7 +140,7 @@ export function createImageReview({editor,native,sessionToken='',prepare,render,
     redoCorrection(){const graph=current?.draft?.future.at(-1);if(!graph)throw new Error('There is no correction to redo.');return correct(graph,{mode:'redo'});},
     resetCorrection(){if(!current?.preview)throw new Error('Preview the components first.');return correct(current.preview.response.graph);},
     async inspect(file){
-      cancel();const source=editor.getSnapshot(),session={id:newId(),revision:source.revision,document:cloneData(source.document),status:'inspecting',preview:null,committing:false,generation:0,regionEpoch:0,regionTask:null,regionRequest:null,detail:null,requiresCrop:false};
+      cancel();const source=editor.getSnapshot(),session={id:newId(),revision:source.revision,document:legacyProjectCopy(source.document),status:'inspecting',preview:null,committing:false,generation:0,regionEpoch:0,regionTask:null,regionRequest:null,detail:null,requiresCrop:false};
       current=session;
       const input={jobId:session.id};
       let task=jobs.begin('image-inspect',{input,timeout:file===undefined?null:180000});
@@ -251,6 +253,7 @@ export function createImageReview({editor,native,sessionToken='',prepare,render,
         const checked=candidate(preview,{...session,inspection:updated,optical},selected);assertRecognition();
         const {pngBase64,...proof}=receipt;
         session.inspection=freeze(updated);session.optical=optical;session.detail=freeze({requestId,receipt:cloneData(proof),selected});
+        session.opticalCrop=freeze(cloneData(receipt));
         session.preview={...checked,selected};session.draft={prepared:checked.prepared,past:[],future:[]};session.status='ready';
         return {inspection:session.inspection,prepared:draftResult(session),region:freeze(cloneData(receipt))};
       }catch(error){releaseRegion(session,requestId);if(current===session&&session.generation===generation){session.status='inspected';session.preview=null;session.draft=null;}throw error;}
@@ -278,7 +281,7 @@ export function createImageReview({editor,native,sessionToken='',prepare,render,
       }catch(error){releaseRegion(session,requestId);throw error;}
       finally{if(current===session&&session.regionEpoch===epoch){session.regionTask=null;session.regionRequest=null;}task.finish();}
     },
-    async accept({confirmed=false}={}){
+    async accept({confirmed=false,preserveAppearance=false}={}){
       const session=current,reviewed=session?.preview,draft=session?.draft,regionEpoch=session?.regionEpoch;
       if(!reviewed||!sourceReviewed(session)||session.status!=='ready')throw new Error('A current source-image and component preview is required before import.');
       if(!session.draft.prepared.project.graph.atoms.length)throw new Error('The corrected structure is empty. Add an atom or reset the draft before importing.');
@@ -300,8 +303,12 @@ export function createImageReview({editor,native,sessionToken='',prepare,render,
         }
         const graph=cloneData(session.draft.prepared.project.graph);
         if(!same(graph,checked.response.graph))provenance.correction={kind:'user-edited-graph',baselineGraph:cloneData(checked.response.graph),reviewedGraph:cloneData(graph),imageCorrespondence:'user-reviewed; not independently verified'};
+        let document=validateProject({...session.document,graph,analysis:{imageImport:provenance}});
+        if(preserveAppearance){
+          if(!optical||session.opticalCrop?.requestId!==session.detail?.requestId||reviewed.selected.length!==1||reviewed.selected[0]!=='optical-1')throw new Error('Source appearance needs the reviewed optical crop.');
+          document=validateProject(await task.wait(captureReviewedAppearance(document,session.opticalCrop)));
+        }
         active(session,task,generation);session.committing=true;
-        const document=validateProject({...session.document,graph,analysis:{imageImport:provenance}});
         // The editor receives the abort signal itself, so cancellation cannot
         // leave an uninterruptible render that commits after the dialog closes.
         const accepted=await editor.openProject(document,{expectedRevision:session.revision,asUnsaved:true,signal:task.signal,rememberView:true,returnSnapshot:true});

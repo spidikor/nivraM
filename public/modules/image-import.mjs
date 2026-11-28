@@ -19,6 +19,10 @@ async function initialize(){
   const selected=()=>[...$('image-import-components').querySelectorAll('input:checked')].map(input=>input.value);
   const proposalSelected=()=>selected().some(id=>id==='optical-1'||id==='manual-1');
   function controls(){
+    const appearanceAvailable=previewReady&&selected().length===1&&selected()[0]==='optical-1';
+    $('image-import-appearance-choice').hidden=!appearanceAvailable;
+    $('image-import-appearance').disabled=busy||!appearanceAvailable;
+    if(!appearanceAvailable)$('image-import-appearance').checked=false;
     correction.setDisabled(busy||!previewReady);
     for(const input of $('image-import-components').querySelectorAll('input'))input.disabled=busy||input.dataset.supported!=='true';
     $('image-import-preview').disabled=busy||!selected().length;
@@ -228,7 +232,7 @@ async function initialize(){
     const request=++epoch,confirmed=$('image-import-acknowledge').checked;
     busy=true;$('image-import-acknowledge').checked=false;controls();status('Verifying the preserved source and importing…');
     try{
-      const accepted=await review.accept({confirmed});
+      const accepted=await review.accept({confirmed,preserveAppearance:$('image-import-appearance').checked});
       if(request!==epoch)return;
       $('filename').value=accepted.name.replace(/\.png$/i,'');close();
       window.dispatchEvent(new CustomEvent('nivram-image-accepted',{detail:accepted.continuationBinding}));
