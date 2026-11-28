@@ -25,7 +25,7 @@ PUBLIC_METHODS = (
     'preview_image_region', 'cancel_image_region', 'recognize_image', 'preview_image_draft',
     'begin_optical_setup', 'choose_optical_setup_file', 'save_optical_setup', 'cancel_optical_setup',
     'prepare_image_import', 'list_profiles', 'save_profile', 'list_fragments', 'save_fragment',
-    'get_appearance', 'set_appearance',
+    'get_appearance', 'set_appearance', 'verify_source_raster', 'save_legacy_copy',
     'begin_batch_export', 'prepare_batch_item', 'write_batch_png',
     'fail_batch_item', 'cancel_batch_export', 'finish_batch_export',
 )

@@ -22,7 +22,7 @@ class DesktopSmokeResultTests(unittest.TestCase):
     def run_main(self, *, cleanup=None, policy=None, lifetime=None, finalization=None,
                  image_error=False, image_result=True, setup_result=True, reference_result=None, population_result=None, server_shutdown=None,
                  startup_error=False, loop_error=False, smoke=True,
-                 job_receipt=None, job_snapshot_error=False):
+                 job_receipt=None, job_snapshot_error=False, appearance_methods=None):
         """Run real orchestration/finalization; replace only OS/UI/service edges."""
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root = Path(directory)
@@ -81,7 +81,10 @@ class DesktopSmokeResultTests(unittest.TestCase):
             ready.set()
             window = SimpleNamespace(events=SimpleNamespace(_pywebviewready=ready, loaded=ready,
                                                              closing=Event()), destroy=Mock())
-            window.evaluate_js = Mock(return_value={'ready': True, 'bridge': True, 'status': 'Ready'})
+            observation = {'ready': True, 'bridge': True, 'status': 'Ready',
+                           'verifySourceRaster': True, 'saveLegacyCopy': True}
+            observation.update(appearance_methods or {})
+            window.evaluate_js = Mock(return_value=observation)
             if startup_error:
                 window.evaluate_js.side_effect = RuntimeError('synthetic startup failure')
 
@@ -204,6 +207,16 @@ class DesktopSmokeResultTests(unittest.TestCase):
         self.assertTrue(report['webview_cleanup']['runtime_cache_removed'])
         self.assertTrue(report['finalization']['completed'])
         self.assertEqual(report['finalization']['workers_alive'], 0)
+
+    def test_appearance_methods_required_for_reported_startup(self):
+        for name in ('verifySourceRaster', 'saveLegacyCopy'):
+            with self.subTest(method=name):
+                report = self.assert_failed(appearance_methods={name: False})
+                self.assertEqual(report['startup_status'], 'failed')
+                self.assertEqual(report['smoke_failures'], ['startup_failed'])
+                self.assertTrue(report['observations']['bridge'])
+                self.assertIs(report['observations'][name], False)
+                self.assertTrue(report['webview_cleanup']['runtime_cache_removed'])
 
     def test_job_is_acquired_before_server_creation_and_native_startup(self):
         # run_main checks the actual main orchestration trace, including that

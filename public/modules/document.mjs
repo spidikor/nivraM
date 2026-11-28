@@ -1,3 +1,4 @@
+import {reconcileAppearance} from './source-appearance.mjs';
 import {validateProperties} from './property-contract.mjs';
 import {validateOptions} from './export.mjs';
 import {isElementSymbol} from './elements.mjs';
@@ -40,8 +41,9 @@ export function validateProject(input){
   if(labelPadding!==undefined&&(typeof labelPadding!=='number'||!Number.isFinite(labelPadding)||labelPadding<0||labelPadding>.20))
     throw new Error('Extra label clearance must be a number from 0% to 20%.');
   const project=cloneData(input);
-  known(project,['schema','version','graph','style','export','analysis'],'project');
-  if(project.schema!==PROJECT_SCHEMA)throw new Error('This project version is not supported. The original file was not changed.');
+  const hasAppearance=project.schema==='nivram/2';
+  known(project,['schema','version','graph','style','export','analysis',...(hasAppearance?['sourceAppearance']:[])],'project');
+  if((!hasAppearance&&project.schema!==PROJECT_SCHEMA)||(hasAppearance&&!Object.hasOwn(project,'sourceAppearance')))throw new Error('This project version is not supported. The original file was not changed.');
   if(project.version!==undefined&&(typeof project.version!=='string'||project.version.length>80))throw new Error('Invalid project application version.');
   known(project.graph,['atoms','bonds'],'chemical graph');
   const {atoms,bonds}=project.graph;
@@ -78,7 +80,13 @@ export function validateProject(input){
   if(project.export!==undefined)known(project.export,Object.keys(DEFAULT_EXPORT),'export settings');
   const options={...DEFAULT_EXPORT,...(project.export??{})};validateOptions(options);
   if(project.analysis!==undefined&&!Array.isArray(project.analysis)&&!plain(project.analysis))throw new Error('Analysis references must be a JSON object or array.');
-  return {...project,version:project.version??'0.2.0-dev.1',style,export:options};
+  const normalized={...project,version:project.version??'0.2.0-dev.1',style,export:options};
+  if(!hasAppearance)return normalized;
+  const basis=project.sourceAppearance?.basis;
+  if(!basis?.graph||!basis.style)throw new Error('Invalid source appearance graph basis.');
+  const prior=validateProject({schema:PROJECT_SCHEMA,graph:basis.graph,style:basis.style});
+  normalized.sourceAppearance={...project.sourceAppearance,basis:{...basis,style:prior.style}};
+  return reconcileAppearance(normalized);
 }
 
 export function prepareRender(result,baseProject,ownerDocument=globalThis.document){
@@ -164,14 +172,21 @@ export function createDocumentStore(initial,{historyLimit=80}={}){
       const token=Object.freeze({});historyGroup={token,revision,recorded:false};return token;
     },
     endHistoryGroup(token){if(historyGroup?.token===token)historyGroup=null;},
-    commit(candidate,{expectedRevision=revision,mode='record',historyGroup:groupToken=null,historyContext:context=null,apply=()=>{}}={}){
+    commit(candidate,{expectedRevision=revision,mode='record',historyGroup:groupToken=null,historyContext:context=null,replaceDocument=false,apply=()=>{}}={}){
       if(suspended)throw new Error('Document changes are paused while closing is reviewed.');
       if(expectedRevision!==revision)throw new Error('The document changed while this operation was running. Its result was discarded.');
       if(!['record','undo','redo','none'].includes(mode))throw new Error('Invalid document history operation.');
       const group=groupToken===null?null:historyGroup;
       if(groupToken!==null&&(mode!=='record'||group?.token!==groupToken||group.revision!==revision))throw new Error('This editing gesture is no longer current.');
-      const next=freeze(validateProject(candidate));
       if((mode==='undo'&&!past.length)||(mode==='redo'&&!future.length))throw new Error('There is no history entry to restore.');
+      const restoring=mode==='undo'||mode==='redo';
+      const checked=validateProject(candidate);
+      const next=freeze(restoring||replaceDocument?checked:reconcileAppearance(checked,current));
+      if(restoring){
+        const target=(mode==='undo'?past:future).at(-1).document;
+        if((target.sourceAppearance||next.sourceAppearance)&&signature(next)!==signature(target))
+          throw new Error('The source appearance does not belong to this history entry.');
+      }
       const changed=signature(next)!==signature(current);
       const entry=Object.freeze({document:current,context:freeze(cloneData(context))});
       // The view is prepared first; no document/history state changes if it fails.

@@ -1,3 +1,5 @@
+import {mountSourceAppearanceControls} from './modules/source-appearance-controls.mjs';
+import {legacyProjectCopy} from './modules/source-appearance.mjs';
 import {requestImport} from './modules/import-contract.mjs';
 import {requestRender} from './modules/render-contract.mjs';
 import {mountComparison} from './modules/comparison.mjs';
@@ -107,14 +109,14 @@ function zoom(factor,center=null){
   const nextW=view.width*factor;if(nextW<40||nextW>20000)return;
   setView({x:p.x+(view.x-p.x)*factor,y:p.y+(view.y-p.y)*factor,width:nextW,height:view.height*factor});
 }
-function install(result,{baseProject=snapshot(),shouldFit=false,resetSelection=false,expectedRevision,mode='record',historyGroup=null,rememberView=false}={}){
+function install(result,{baseProject=snapshot(),shouldFit=false,resetSelection=false,expectedRevision,mode='record',historyGroup=null,rememberView=false,replaceDocument=false}={}){
   // Parse, validate and sanitize every candidate dependency before touching live state.
   const prepared=prepareRender(result,baseProject,document);
   const restored=(mode==='undo'||mode==='redo')?documentStore.historyContext(mode==='redo'):null;
   const rect=svg.getBoundingClientRect();
   const departing=(rememberView||restored)&&scene?{autoFit,view:{x:view.x,y:view.y,w:view.width,h:view.height},
     transform:copy(scene.transform),viewport:{width:rect.width,height:rect.height}}:null;
-  documentStore.commit(prepared.project,{expectedRevision,mode,historyGroup,historyContext:departing,apply:(nextDocument,{changed})=>{
+  documentStore.commit(prepared.project,{expectedRevision,mode,historyGroup,replaceDocument,historyContext:departing,apply:(nextDocument,{changed})=>{
     const previous={graph,scene,style,autoFit,resizeFitPending,view:{...view},selected,selectedBonds,nodes:[...drawing.childNodes],overlays:[...overlay.childNodes]};
     const textFields=new Set(['counts','formula','molecular-weight','margin-summary','atom-info']);
     const controls=['empty-state','counts','formula','molecular-weight','bond-width','label-size','bond-spacing','label-padding','hash-bond-style','element-color','skeletal-carbons','export-width','margin-mode','margin-value','transparent-background','margin-summary','atom-info','atom-charge','atom-isotope','atom-radicals','apply-atom'].map(id=>{
@@ -155,7 +157,7 @@ function install(result,{baseProject=snapshot(),shouldFit=false,resetSelection=f
   }});
   syncHistory();
 }
-async function runDocumentOperation(action,data,{baseProject=snapshot(),job=null,shouldFit=false,resetSelection=false,mode='record',historyGroup=null,rememberView=false,label='Checking structure…',proposedEdit=null,verifyResult=null}={}){
+async function runDocumentOperation(action,data,{baseProject=snapshot(),job=null,shouldFit=false,resetSelection=false,mode='record',historyGroup=null,rememberView=false,label='Checking structure…',proposedEdit=null,verifyResult=null,replaceDocument=false}={}){
   if(busy)return false;
   clearValenceFeedback();
   if(!historyGroup)elementEntry?.close();
@@ -166,7 +168,7 @@ async function runDocumentOperation(action,data,{baseProject=snapshot(),job=null
     task.assertCurrent();activeJob=task;setBusy(true,label);
     const result=await api(action,input,task);task.assertCurrent();
     verifyResult?.(result);
-    install(result,{baseProject,shouldFit,resetSelection,expectedRevision:task.revision,mode,historyGroup,rememberView});
+    install(result,{baseProject,shouldFit,resetSelection,expectedRevision:task.revision,mode,historyGroup,rememberView,replaceDocument});
     return true;
   }catch(error){
     // Late, cancelled or superseded rejections must not decorate a newer drawing.
@@ -187,17 +189,24 @@ async function runDocumentOperation(action,data,{baseProject=snapshot(),job=null
   }
   finally{task.finish();if(activeJob===task){activeJob=null;setBusy(false);gesture.replaceChildren();}}
 }
-async function change(next,{fit:shouldFit=false,record=true,newStyle=style,baseProject=snapshot(),job=null,resetSelection=false,historyGroup=null,rememberView=false,proposedEdit=null}={}){
+async function change(next,{fit:shouldFit=false,record=true,newStyle=style,baseProject=snapshot(),job=null,resetSelection=false,historyGroup=null,rememberView=false,proposedEdit=null,replaceDocument=false}={}){
   clearValenceFeedback();
   try{
     const candidate=validateProject({...baseProject,graph:next,style:newStyle});
-    const accepted=await runDocumentOperation('render',{graph:candidate.graph,style:candidate.style},{baseProject:candidate,job,shouldFit,resetSelection,mode:record?'record':'none',historyGroup,rememberView,proposedEdit});
+    const accepted=await runDocumentOperation('render',{graph:candidate.graph,style:candidate.style},{baseProject:candidate,job,shouldFit,resetSelection,mode:record?'record':'none',historyGroup,rememberView,proposedEdit,replaceDocument});
     if(accepted){const message=stereoEditNotice(baseProject.graph,snapshot().graph);if(message)notify(message,false,11000);}
     return accepted;
   }catch(error){notify(error.message,true);return false;}
 }
+function replacementBase(){
+  const project=snapshot();
+  if(project.schema==='nivram/1')return project;
+  const clean=legacyProjectCopy(project);
+  delete clean.analysis;
+  return clean;
+}
 async function loadText(text,{job=null}={}){
-  const accepted=await runDocumentOperation('import',{source:text,style:copy(style)},{job,shouldFit:true,resetSelection:true,label:'Importing…'});
+  const accepted=await runDocumentOperation('import',{source:text,style:copy(style)},{baseProject:replacementBase(),replaceDocument:true,job,shouldFit:true,resetSelection:true,label:'Importing…'});
   if(accepted){documentStore.markUnsaved();window.nivramNative?.resetDestination();}
   return accepted;
 }
@@ -436,17 +445,18 @@ async function mol(){
 function openImport(){$('import-dialog').showModal();setTimeout(()=>$('structure-input').focus(),40);}
 $('import-button').onclick=openImport;$('empty-import').onclick=openImport;
 $('load-structure').onclick=async()=>{if(await loadText($('structure-input').value))$('import-dialog').close();};
-$('new-button').onclick=async()=>{if(busy)return;if(graph.atoms.length&&!confirm('Clear the current drawing? Undo will remain available.'))return;if(await change(empty(),{fit:true,resetSelection:true})){documentStore.markUnsaved();window.nivramNative?.resetDestination();}};
+$('new-button').onclick=async()=>{if(busy)return;if(graph.atoms.length&&!confirm('Clear the current drawing? Undo will remain available.'))return;if(await change(empty(),{fit:true,resetSelection:true,baseProject:replacementBase(),replaceDocument:true})){documentStore.markUnsaved();window.nivramNative?.resetDestination();}};
 $('open-button').onclick=()=>$('file-input').click();
 $('file-input').onchange=async event=>{
   const file=event.target.files[0];event.target.value='';if(!file)return;
   if(file.size>4_000_000)return notify('Files must be smaller than 4 MB in this alpha.',true);
+  window.dispatchEvent(new Event('nivram-document-opening'));
   const job=jobs.begin('document-open',{input:{name:file.name,size:file.size}});
   try{
     const text=await job.wait(file.text());job.assertCurrent();let ok;
     if(/\.(nivram|json)$/i.test(file.name)){
       const doc=validateProject(JSON.parse(text));
-      ok=await change(doc.graph,{newStyle:doc.style,baseProject:doc,job,fit:true,resetSelection:true});
+      ok=await change(doc.graph,{newStyle:doc.style,baseProject:doc,job,replaceDocument:true,fit:true,resetSelection:true});
       if(ok){documentStore.markSaved(documentStore.getSnapshot().revision);window.nivramNative?.resetDestination();}
     }else ok=await loadText(text,{job});
     if(ok)$('filename').value=file.name.replace(/\.[^.]+$/,'');
@@ -537,6 +547,13 @@ ready.catch(()=>{});
 window.nivramDocument=Object.freeze({
   ready,
   getSnapshot:documentStore.getSnapshot,
+  setSourceAppearance(candidate,expectedRevision){
+    const current=snapshot();
+    if(busy||current.schema!=='nivram/2'||candidate.schema!=='nivram/2'||
+       JSON.stringify(legacyProjectCopy(current))!==JSON.stringify(legacyProjectCopy(candidate)))
+      throw new Error('The current drawing changed. Verify its evidence again.');
+    return documentStore.commit(validateProject(candidate),{expectedRevision});
+  },
   setRecoveryGeneration:documentStore.setRecoveryGeneration,
   subscribe:documentStore.subscribe,
   markSaved:documentStore.markSaved,
@@ -544,13 +561,14 @@ window.nivramDocument=Object.freeze({
   beginCloseReview(){const appearance=themeController.beginCloseReview();documentStore.suspendMutations();cancelPending();setBusy(true,'Closing review…');window.dispatchEvent(new Event('nivram-close-review'));return {...documentStore.getSnapshot(),appearance};},
   endCloseReview(){themeController.endCloseReview();documentStore.resumeMutations();if(!activeJob)setBusy(false);window.dispatchEvent(new Event('nivram-close-review-ended'));},
   async openProject(project,{expectedRevision=documentStore.getSnapshot().revision,asUnsaved=false,signal=null,rememberView=false,returnSnapshot=false}={}){
+    window.dispatchEvent(new Event('nivram-document-opening'));
     const job=jobs.begin('document-open',{input:project});
     const abort=()=>job.cancel(signal.reason?.message||'Project opening was cancelled.');
     if(signal){if(signal.aborted)abort();else signal.addEventListener('abort',abort,{once:true});}
     try{
       if(job.revision!==expectedRevision)throw new Error('The document changed while the file dialog was open. Open the file again to replace this drawing.');
       const candidate=validateProject(project);
-      const accepted=await change(candidate.graph,{newStyle:candidate.style,baseProject:candidate,job,fit:true,resetSelection:true,rememberView});
+      const accepted=await change(candidate.graph,{newStyle:candidate.style,baseProject:candidate,job,fit:true,resetSelection:true,rememberView,replaceDocument:true});
       // Only a single changed-document commit may issue an optional receipt.
       // Any intervening edit (including style/context/undo) increments revision.
       const receiptCurrent=accepted&&documentStore.getSnapshot().revision===expectedRevision+1;
@@ -570,6 +588,7 @@ async function insertReusableFragment(fragment,source){
     shouldFit:true,resetSelection:true,label:'Checking disconnected fragment copy…',
     verifyResult:result=>assertFragmentRender(candidate.graph,result,baseProject.style)});
 }
+mountSourceAppearanceControls({editor:window.nivramDocument,token,getName:name,notify});
 fragmentShelf=initializeFragmentShelf({document,getSnapshot:documentStore.getSnapshot,
   getSelection:()=>({atoms:[...selected],bonds:[...selectedBonds]}),isBusy:()=>busy,
   insert:insertReusableFragment,duplicate:insertReusableFragment});

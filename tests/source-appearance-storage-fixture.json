@@ -1,0 +1,152 @@
+{
+  "note": "Storage and opaque-handle fixture. This synthetic face is not the separately authorized production renderer/font.",
+  "png": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAcCAIAAACoDqudAAAAiUlEQVR4nO2WUQqAIBBEZ4buf+UNDCHDYAOzEXpfQipPd1hjRMAJwQzBDMEMwQzBDGFFIZLwEWKxGejESv9rpjGSqWnzShYTu/maoZ7JdpeVIblhm9zMho3QcKIYPDqbd8kwtwemhM4Z6q94GfuSjYX1mo9B6lX4/6lXy5BghmCGYIZghr4WuLIDIm4kSUHZxvEAAAAASUVORK5CYII=",
+  "evidence": {
+    "schema": "nivram-source-evidence/1",
+    "source": {
+      "sha256": "655b2c7801a8518dbc6fd308a904e16d7a829ccc8eea50cfb93fb8e142dc1c4b",
+      "width": 48,
+      "height": 28,
+      "crop": [
+        0,
+        0,
+        48,
+        28
+      ],
+      "frameId": "grid-1",
+      "background": "opaque-white",
+      "method": "independent author example",
+      "methodVersion": "1"
+    },
+    "observations": [
+      {
+        "id": "h",
+        "atomId": "a",
+        "role": "element",
+        "bounds": [
+          4,
+          13,
+          9,
+          20
+        ],
+        "baseline": 20,
+        "origin": [
+          4,
+          20
+        ],
+        "fontId": "fixture-text-face",
+        "emSize": 7,
+        "paint": "#000000",
+        "producer": "author of synthetic fixture",
+        "status": "bound",
+        "dependencies": [
+          "atom:a"
+        ]
+      },
+      {
+        "id": "plus",
+        "atomId": "a",
+        "role": "charge",
+        "bounds": [
+          11,
+          7,
+          14,
+          10
+        ],
+        "baseline": 10,
+        "origin": [
+          11,
+          10
+        ],
+        "fontId": "fixture-text-face",
+        "emSize": 7,
+        "paint": "#000000",
+        "producer": "author of synthetic fixture",
+        "status": "bound",
+        "dependencies": [
+          "atom:a"
+        ]
+      },
+      {
+        "id": "i",
+        "atomId": "b",
+        "role": "element",
+        "bounds": [
+          31,
+          13,
+          36,
+          20
+        ],
+        "baseline": 20,
+        "origin": [
+          31,
+          20
+        ],
+        "fontId": "fixture-text-face",
+        "emSize": 7,
+        "paint": "#000000",
+        "producer": "author of synthetic fixture",
+        "status": "bound",
+        "dependencies": [
+          "atom:b"
+        ]
+      },
+      {
+        "id": "minus",
+        "atomId": "b",
+        "role": "charge",
+        "bounds": [
+          38,
+          8,
+          41,
+          9
+        ],
+        "baseline": 10,
+        "origin": [
+          38,
+          10
+        ],
+        "fontId": "fixture-text-face",
+        "emSize": 7,
+        "paint": "#000000",
+        "producer": "author of synthetic fixture",
+        "status": "bound",
+        "dependencies": [
+          "atom:b"
+        ]
+      }
+    ],
+    "basis": {
+      "graph": {
+        "atoms": [
+          {
+            "id": "a",
+            "symbol": "H",
+            "x": 0,
+            "y": 0,
+            "charge": 1,
+            "noImplicit": true
+          },
+          {
+            "id": "b",
+            "symbol": "I",
+            "x": 3,
+            "y": 0,
+            "charge": -1,
+            "noImplicit": true
+          }
+        ],
+        "bonds": []
+      },
+      "style": {
+        "bondWidth": 4.2,
+        "labelSize": 36,
+        "bondSpacing": 0.14,
+        "labelPadding": 0.04,
+        "color": true,
+        "hashBondStyle": "engine",
+        "skeletalCarbons": true
+      }
+    }
+  }
+}
