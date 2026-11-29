@@ -1,16 +1,18 @@
 """Offline control-flow checks only: no installs, downloads or native launches."""
 from contextlib import ExitStack
 import hashlib
+import io
 import importlib.util
 import json
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -61,18 +63,46 @@ class InterpreterTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError): gate.require_environment()
 
 
+class OrdinaryFileHashTests(unittest.TestCase):
+    def test_path_and_handle_may_report_different_stable_creation_times(self):
+        self.assertEqual(self.hash_file(), hashlib.sha256(b'stable').hexdigest())
+
+    def test_changes_during_read_and_different_file_identity_are_rejected(self):
+        for changes in ({'path_after': 9}, {'handle_after': 9}, {'handle_inode': 9}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(
+                    RuntimeError, 'Input changed while being verified'):
+                self.hash_file(**changes)
+
+    @staticmethod
+    def hash_file(path_after=5, handle_after=6, handle_inode=2):
+        def snapshot(inode, creation_time):
+            return SimpleNamespace(st_mode=stat.S_IFREG, st_dev=1, st_ino=inode,
+                                   st_size=6, st_mtime_ns=4, st_ctime_ns=creation_time)
+
+        handle = io.BytesIO(b'stable')
+        handle.fileno = lambda: 10
+        source = Mock()
+        source.is_symlink.return_value = source.is_junction.return_value = False
+        source.stat.side_effect = [snapshot(2, 5), snapshot(2, path_after)]
+        source.open.return_value = handle
+        with patch.object(setup.os, 'fstat', side_effect=[
+                snapshot(handle_inode, 6), snapshot(handle_inode, handle_after)]):
+            return setup.ordinary_sha256(source)
+
+
 class SetupTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / 'source'
+        temporary_root = Path(self.tmp.name).resolve()
+        self.root = temporary_root / 'source'
         (self.root / 'scripts').mkdir(parents=True)
         for name in ('signed-rdkit-wheel-pin.json','signed-rdkit-lock.json','signed_rdkit_wheel.py'):
             shutil.copyfile(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         shutil.copyfile(ROOT / 'requirements-windows-lock.txt', self.root / 'requirements-windows-lock.txt')
-        self.env = Path(self.tmp.name) / 'fresh env'
+        self.env = temporary_root / 'fresh env'
         self.pin = json.loads((self.root / 'scripts/signed-rdkit-wheel-pin.json').read_text())
-        self.wheel = Path(self.tmp.name) / self.pin['wheelFilename']
+        self.wheel = temporary_root / self.pin['wheelFilename']
         self.wheel.write_bytes(b'Synthetic inert wheel fixture, never installed')
         # Synthetic fixture pin only; production pins are never edited.
         self.pin['wheelSha256'] = hashlib.sha256(self.wheel.read_bytes()).hexdigest()

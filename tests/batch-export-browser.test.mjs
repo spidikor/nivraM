@@ -20,11 +20,16 @@ function prepared(){
   return backend("import json; from nivram.chemistry import import_structure; from nivram.scene import render_scene,DEFAULT_STYLE; g=import_structure('CCO'); p={'schema':'nivram/1','graph':g,'style':DEFAULT_STYLE,'export':{'width':640,'marginMode':'pixels','margin':8}}; print(json.dumps({'status':'ready','project':p,'graph':g,'scene':render_scene(g,p['style']),'item':{'id':'one','name':'synthetic.mol','status':'rendering'}}))");
 }
 async function fixture(t){
+  const version=backend("import json; from nivram import __version__; print(json.dumps(__version__))");
   const server=createServer(async(req,res)=>{
     try{
       if(req.url==='/'){
         res.setHeader('Content-Type','text/html');
         return res.end('<!doctype html><div class="appearance-panel"></div><svg xmlns="http://www.w3.org/2000/svg"><g id="active-drawing"><path d="M 0 0 L 50 10"/></g></svg>');
+      }
+      if(req.url==='/api/status'){
+        res.setHeader('Content-Type','application/json');
+        return res.end(JSON.stringify({version}));
       }
       const filename=path.resolve(publicPath,req.url.slice(1));
       if(!filename.startsWith(path.resolve(publicPath)+path.sep)){res.statusCode=404;return res.end();}

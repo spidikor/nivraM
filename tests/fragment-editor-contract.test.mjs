@@ -7,7 +7,8 @@ import {insertFragment,assertFragmentRender} from '../public/modules/fragments.m
 import {createDocumentStore,validateProject} from '../public/modules/document.mjs';
 import {createJobController} from '../public/modules/jobs.mjs';
 const app=readFileSync(new URL('../public/app.mjs',import.meta.url),'utf8');
-const entry=app.slice(app.indexOf('async function insertReusableFragment('),app.indexOf('\nfragmentShelf=initializeFragmentShelf'));
+const entry=app.match(/^async function insertReusableFragment\([\s\S]*?^}/m)?.[0];
+assert.ok(entry,'Expected the production insertReusableFragment declaration.');
 const g={atoms:[{id:'original',symbol:'C',x:0,y:0,mapNum:123}],bonds:[]};
 function fixture(){
   const store=createDocumentStore({schema:'nivram/1',graph:g,style:{labelSize:22},export:{width:1440}}),jobs=createJobController(()=>store.getSnapshot().revision);let uid=0,respond;

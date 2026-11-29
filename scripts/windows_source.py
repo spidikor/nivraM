@@ -33,8 +33,14 @@ def ordinary_sha256(path):
         for block in iter(lambda: handle.read(1024 * 1024), b''):
             digest.update(block)
         after = os.fstat(handle.fileno())
-    identity = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
-    if identity(before) != identity(opened) or identity(opened) != identity(after) or identity(after) != identity(path.stat()):
+    path_after = path.stat()
+    # Windows can report different creation times through stat and fstat.
+    # Compare creation time within each view and shared metadata across views.
+    identity = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
+    if (identity(before) != identity(opened) or identity(opened) != identity(after)
+            or identity(after) != identity(path_after)
+            or before.st_ctime_ns != path_after.st_ctime_ns
+            or opened.st_ctime_ns != after.st_ctime_ns):
         raise RuntimeError('Input changed while being verified.')
     return digest.hexdigest()
 
