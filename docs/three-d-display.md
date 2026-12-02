@@ -18,7 +18,9 @@ Showing the document or reopening never restarts it automatically.
 
 Explicit displays existing H coordinates, not newly calculated H coordinates.
 Implicit condenses ordinary neutral, non-isotopic, unmapped H with one single bond
-to a non-H parent into an H-count label on that parent. Only existing coordinate
+to a non-H parent into an H-count label on that parent. The interactive viewer
+shows labels such as NH₂, CH₃ and OH, omitting the numeral for a single H.
+Only existing coordinate
 atoms are counted. Before condensation, a separate bounded syntax-only read of the
 exact MOL supplies declarations omitted by historical generated/recovered scene
 schemas. Atom IDs, elements, coordinates, charge and isotope, any supplied scene

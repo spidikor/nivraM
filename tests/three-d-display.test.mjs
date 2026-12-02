@@ -25,11 +25,16 @@ const ids=['dialog','open','close','file','scene','status','atoms','bonds','prov
 const nodes=Object.fromEntries(ids.map(k=>['supplied-3d-'+k,new Node()]));const n=k=>nodes['supplied-3d-'+k];const dom=Object.assign(new Node(),{getElementById:id=>nodes[id],createElement:()=>new Node(),createElementNS:()=>new Node()});
 const motion=new Node();motion.matches=false;let id=0,frames=new Map(),saved=[],snapshot=null;
 const requestFrame=fn=>{frames.set(++id,fn);return id;},cancelFrame=id=>frames.delete(id),tick=now=>{const tasks=[...frames.values()];frames.clear();tasks.forEach(fn=>fn(now));};
-const ctl=mountSupplied3d({dom,cryptoApi:webcrypto,motionQuery:motion,requestFrame,cancelFrame,download:(...a)=>saved.push(a),sceneSnapshot:()=>JSON.stringify(n('scene').children),pngExport:async s=>{snapshot=s;return new Blob(['test']);}});
+const ctl=mountSupplied3d({dom,cryptoApi:webcrypto,motionQuery:motion,requestFrame,cancelFrame,download:(...a)=>saved.push(a),sceneSnapshot:(scene,_dom,pngLabels)=>{
+  const label=scene.children[0].children[2];
+  assert.equal(label.textContent,'OH₂');
+  assert.equal(pngLabels.get(label),'O [H2]');
+  return JSON.stringify(scene.children);
+},pngExport:async s=>{snapshot=s;return new Blob(['test']);}});
 
 n('measure-mode').value='2';
 ctl.open();assert(await ctl.loadBytes(new TextEncoder().encode(raw)));assert.equal(n('rotate').checked,false);assert.equal(frames.size,0);const source=structuredClone(ctl.getState().model),prov=structuredClone(ctl.getState().provenance);
-assert.equal(n('hydrogens').checked,false);assert.equal(ctl.getState().display.hydrogens,'implicit');n('hydrogens').checked=true;await n('hydrogens').fire('change');assert.equal(n('scene').children.length,5);n('hydrogens').checked=false;await n('hydrogens').fire('change');assert.equal(n('scene').children.length,1);assert.equal(n('scene').children[0].children[2].textContent,'O [H2]');assert.match(n('display-note').textContent,/Missing H counts and positions are not inferred/);assert.equal(n('atoms').children.length,3);
+assert.equal(n('hydrogens').checked,false);assert.equal(ctl.getState().display.hydrogens,'implicit');n('hydrogens').checked=true;await n('hydrogens').fire('change');assert.equal(n('scene').children.length,5);n('hydrogens').checked=false;await n('hydrogens').fire('change');assert.equal(n('scene').children.length,1);assert.equal(n('scene').children[0].children[2].textContent,'OH₂');assert.match(n('display-note').textContent,/Missing H counts and positions are not inferred/);assert.equal(n('atoms').children.length,3);
 n('style').value='space-filling';await n('style').fire('change');assert.match(n('display-note').textContent,/RDKit 2025.09.4/);assert(await ctl.exportPng());assert.deepEqual(snapshot.model,source);assert.deepEqual(snapshot.provenance,prov);assert.equal(snapshot.model.sourceText,raw);
 await n('export').fire('click');assert.equal(new TextDecoder().decode(saved.at(-1)[0]),raw);
 n('hydrogens').checked=true;await n('hydrogens').fire('change');

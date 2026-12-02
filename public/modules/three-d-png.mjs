@@ -10,7 +10,7 @@ const enc=new TextEncoder();
 export async function sha256(text,cryptoApi=globalThis.crypto){return Array.from(new Uint8Array(await cryptoApi.subtle.digest('SHA-256',enc.encode(text))),b=>b.toString(16).padStart(2,'0')).join('');}
 // Copy only locally rendered primitives and inert attributes. Never serialize arbitrary
 // DOM, links, style sheets, filters, scripts, images or external resources.
-export function snapshotScene(scene,dom=document){
+export function snapshotScene(scene,dom=document,pngLabels){
   const tags=new Set(['g','line','circle','text','title']);
   const attributes=new Set(['x','y','x1','y1','x2','y2','cx','cy','r','fill','stroke','stroke-width','stroke-dasharray','text-anchor','font-size','font-weight','data-atom']);
   const root=dom.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -22,7 +22,8 @@ export function snapshotScene(scene,dom=document){
       if(!attributes.has(attr.name)||/url\s*\(|[<>]/i.test(attr.value))throw new Error('Unsupported 3D scene attribute.');
       next.setAttribute(attr.name,attr.value);
     }
-    if(tag==='text'||tag==='title')next.textContent=node.textContent;
+    if(tag==='text')next.textContent=pngLabels?.get(node)??node.textContent;
+    else if(tag==='title')next.textContent=node.textContent;
     else for(const child of Array.from(node.children||[]))copy(child,next);
     parent.append(next);
   }

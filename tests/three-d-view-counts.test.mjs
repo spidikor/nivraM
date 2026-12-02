@@ -19,11 +19,24 @@ function check(canonical,display,rendered){
  assert(label.includes(`Current rendering: ${rendered[0]} atom spheres, ${rendered[1]} bonds drawn, ${rendered[2]} bond line strokes.`),label);
  assert.equal(n('scene').children.filter(x=>x.localName==='g').length,rendered[0]);assert.equal(n('scene').children.filter(x=>x.localName==='line').length,rendered[2]);
 }
+function atomLabels(){
+  return n('scene').children.filter(node=>node.localName==='g')
+    .map(group=>group.children.find(node=>node.localName==='text').textContent).sort();
+}
 async function controls(explicit,style){n('hydrogens').checked=explicit;await n('hydrogens').fire('change');n('style').value=style;await n('style').fire('change');}
 view.open();assert(await view.generate(),n('status').textContent);assert.equal(n('hydrogens').checked,false);const original=structuredClone(view.getState().model),provenance=structuredClone(view.getState().provenance);
-for(const style of ['ball-and-stick','space-filling'])for(const explicit of [false,true]){await controls(explicit,style);check([1,0],[5,4],[explicit?5:1,explicit&&style==='ball-and-stick'?4:0,explicit&&style==='ball-and-stick'?4:0]);assert.deepEqual(view.getState().model,original);assert.deepEqual(view.getState().provenance,provenance);}
+for(const style of ['ball-and-stick','space-filling'])for(const explicit of [false,true]){await controls(explicit,style);check([1,0],[5,4],[explicit?5:1,explicit&&style==='ball-and-stick'?4:0,explicit&&style==='ball-and-stick'?4:0]);assert.deepEqual(atomLabels(),explicit?['C','H','H','H','H']:['CH₄']);assert.deepEqual(view.getState().model,original);assert.deepEqual(view.getState().provenance,provenance);}
 const atom=(e,x)=>`${x.toFixed(4).padStart(10)}    0.0000    0.0000 ${e.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`;
 const water=special=>['water',' '.repeat(20)+'3D','','  3  2  0  0  0  0            999 V2000',atom('O',0),atom('H',1),atom('H',-1),'  1  2  1  0  0  0  0','  1  3  1  0  0  0  0',...(special?['M  ISO  1   2   2']:[]),'M  END',''].join('\n');
-for(const special of [false,true]){assert(await view.loadBytes(new TextEncoder().encode(water(special))));const before=structuredClone(view.getState().model);for(const style of ['ball-and-stick','space-filling'])for(const explicit of [false,true]){await controls(explicit,style);const atoms=explicit?3:special?2:1,bonds=style==='space-filling'?0:atoms-1;check([3,2],[3,2],[atoms,bonds,bonds]);assert.deepEqual(view.getState().model,before);}}
+for(const special of [false,true]){assert(await view.loadBytes(new TextEncoder().encode(water(special))));const before=structuredClone(view.getState().model);for(const style of ['ball-and-stick','space-filling'])for(const explicit of [false,true]){await controls(explicit,style);const atoms=explicit?3:special?2:1,bonds=style==='space-filling'?0:atoms-1;check([3,2],[3,2],[atoms,bonds,bonds]);assert.deepEqual(atomLabels(),explicit?(special?['2H','H','O']:['H','H','O']):(special?['2H','OH']:['OH₂']));assert.deepEqual(view.getState().model,before);}}
 const double=['double',' '.repeat(20)+'3D','','  2  1  0  0  0  0            999 V2000',atom('C',0),atom('O',1),'  1  2  2  0  0  0  0','M  END',''].join('\n');assert(await view.loadBytes(new TextEncoder().encode(double)));await controls(true,'ball-and-stick');check([2,1],[2,1],[2,1,2]);await controls(true,'space-filling');check([2,1],[2,1],[2,0,0]);
-view.destroy();console.log('PASS controlled DOM: methane default/explicit × both styles, ordinary/isotopic supplied H, double-bond conceptual/stroke distinction, actual emitted primitives, source/provenance nonmutation.');
+const methanol=['methanol',' '.repeat(20)+'3D','','  6  5  0  0  0  0            999 V2000',
+  atom('C',0),atom('O',1.4),atom('H',-1),atom('H',-.8),atom('H',-.6),atom('H',2.1),
+  '  1  2  1  0  0  0  0','  1  3  1  0  0  0  0','  1  4  1  0  0  0  0',
+  '  1  5  1  0  0  0  0','  2  6  1  0  0  0  0','M  END',''].join('\n');
+assert(await view.loadBytes(new TextEncoder().encode(methanol)));
+await controls(false,'ball-and-stick');
+assert.deepEqual(atomLabels(),['CH₃','OH']);
+assert(await view.loadBytes(new TextEncoder().encode(water(false).replace(' O  ',' S  '))));
+assert.deepEqual(atomLabels(),['SH₂']);
+view.destroy();console.log('PASS controlled DOM: generated and supplied per-parent H labels, both styles, explicit and isotopic H, double-bond strokes, source/provenance nonmutation.');

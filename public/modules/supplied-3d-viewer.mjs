@@ -35,6 +35,7 @@ export function mountSupplied3d({dom=document,cryptoApi=globalThis.crypto,downlo
   function save(bytes,type,name){if(download){download(bytes,type,name);return;}const blob=new Blob([bytes],{type}),url=URL.createObjectURL(blob),a=dom.createElement('a');a.href=url;a.download=name;dom.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function svg(tag,attrs){const n=dom.createElementNS(SVG,tag);for(const [key,value] of Object.entries(attrs))n.setAttribute(key,String(value));return n;}
   let preparedScene=null;
+  const pngLabels=new WeakMap();
   scene.setAttribute('viewBox','0 0 640 400');
   function prepareScene(){
     const displayModel=generatedDisplayModel(model);
@@ -71,7 +72,18 @@ export function mountSupplied3d({dom=document,cryptoApi=globalThis.crypto,downlo
       title.textContent=`Atom ${atom.id}: ${atom.element}; charge ${atom.charge??'unverified'}, isotope ${atom.isotope===0?'not specified':atom.isotope??'unverified'}, atom map ${atom.atomMap??'not available'}; ${radicalLabel(atom)}`;
       const circle=svg('circle',{cx:0,cy:0,r:0,fill:COLORS[atom.element]||'#8b7c73',stroke:'#253248','stroke-width':1.5});
       const label=svg('text',{x:0,y:0,'text-anchor':'middle',fill:atom.element==='H'?'#202737':'#fff','font-size':12,'font-weight':'bold'});
-      label.textContent=`${atom.isotope||''}${atom.element}${atom.charge?`${Math.abs(atom.charge)===1?'':Math.abs(atom.charge)}${atom.charge>0?'+':'−'}`:''}`;if(Object.hasOwn(atom,'radicalCode'))label.textContent+=` [RAD${atom.radicalCode}]`;if(hydrogens.counts.has(atom.id))label.textContent+=` [H${hydrogens.counts.get(atom.id)>1?hydrogens.counts.get(atom.id):''}]`;
+      const symbol=`${atom.isotope||''}${atom.element}`;
+      const charge=atom.charge?`${Math.abs(atom.charge)===1?'':Math.abs(atom.charge)}${atom.charge>0?'+':'−'}`:'';
+      const radical=Object.hasOwn(atom,'radicalCode')?` [RAD${atom.radicalCode}]`:'';
+      const count=hydrogens.counts.get(atom.id);
+      let hydrogen='';
+      if(count){
+        const digits=count===1?'':String(count);
+        hydrogen='H'+digits.replace(/\d/g,digit=>'₀₁₂₃₄₅₆₇₈₉'[Number(digit)]);
+        // The PNG's established lettering is independent of the interactive label.
+        pngLabels.set(label,`${symbol}${charge}${radical} [H${digits}]`);
+      }
+      label.textContent=symbol+hydrogen+charge+radical;
       group.append(title,circle,label);
       layers.push({nodes:[group],project(points){
         const position=points[atom.id-1];
@@ -234,7 +246,7 @@ export function mountSupplied3d({dom=document,cryptoApi=globalThis.crypto,downlo
     try{
       const context=model.kind==='generated_coordinates'?conformers.exportContext():null;
       if(model.kind==='generated_coordinates'&&!context)throw new Error('Generated source is no longer current.');
-      const snapshot={model:structuredClone(model),provenance:structuredClone(provenance),sourceContextText:context?.sourceContextText??null,record:recoveredRecord?structuredClone(recoveredRecord):null,svgText:sceneSnapshot(scene,dom)};
+      const snapshot={model:structuredClone(model),provenance:structuredClone(provenance),sourceContextText:context?.sourceContextText??null,record:recoveredRecord?structuredClone(recoveredRecord):null,svgText:sceneSnapshot(scene,dom,pngLabels)};
       const transparentBackground=find('supplied-3d-transparent-background')?.checked??false;
       const removeChemistryMetadata=find('supplied-3d-remove-chemistry-metadata')?.checked??false;
       const blob=await pngExport(snapshot,{transparentBackground,removeChemistryMetadata});

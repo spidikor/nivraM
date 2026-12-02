@@ -53,7 +53,7 @@ console.log('PASS absent isotope displays not specified while internal sentinel 
 const v2000=mountSupplied3d({dom,cryptoApi:webcrypto,request:()=>{throw Error('Declaration-only input must not request native validation');}});
 const v2000Text=raw.replace('M  END','M  CHG  1   1  -2\r\nM  ISO  1   1  18\r\nM  END');
 assert(await v2000.loadBytes(new TextEncoder().encode(v2000Text)));
-assert(nodes['supplied-3d-scene'].children.some(n=>n.children[2]?.textContent==='18O2− [H2]'));
+assert(nodes['supplied-3d-scene'].children.some(n=>n.children[2]?.textContent==='18OH₂2−'));
 assert.equal(nodes['supplied-3d-atoms'].children[0].children[5].textContent,'-2');
 assert.equal(nodes['supplied-3d-atoms'].children[0].children[6].textContent,'18');
 assert.equal(v2000.getState().provenance.chemistryVerified,false);v2000.destroy();

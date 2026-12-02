@@ -70,7 +70,7 @@ test('headless viewer keeps picking, orbit, vector density and dialog controls u
     assert(await page.locator('#supplied-3d-status').isVisible());
     await loadModel(page);
     const label=scene.locator('[data-atom="1"] text');
-    assert.equal(await label.textContent(),'N [H2]');
+    assert.equal(await label.textContent(),'NH₂');
     for(const width of [1280,480,960]){
       await page.setViewportSize({width,height:width===480?540:800});
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
@@ -141,7 +141,7 @@ test('headless viewer keeps picking, orbit, vector density and dialog controls u
     await page.locator('#supplied-3d-file').setInputFiles({name:'invalid.mol',mimeType:'chemical/x-mdl-molfile',buffer:Buffer.from('bad input')});
     await page.waitForFunction(()=>document.querySelector('#supplied-3d-status').classList.contains('supplied-3d-error'));
     assert.match(await page.locator('#supplied-3d-status').textContent(),/Previous view is retained/);
-    assert.equal(await label.textContent(),'N [H2]');
+    assert.equal(await label.textContent(),'NH₂');
     await loadModel(page,true);
     assert.equal(await scene.locator('circle').count(),128);assert.equal(await scene.locator('line').count(),127);
     const first=await scene.locator('g text').first().elementHandle();
