@@ -55,11 +55,12 @@ export function projectDisplay(model,view,spaceFilling=false){
   return model.atoms.map(a=>{const x=a.x-center[0],y=a.y-center[1],z=a.z-center[2],xx=cy*x+sy*z,zz=-sy*x+cy*z;return {...a,x:320+xx*scale,y:200-(cp*y-sp*zz)*scale,z:sp*y+cp*zz,r:spaceFilling?VDW_RADII[a.element]*scale:14};});
 }
 // Positive yaw matches the manual Rotate right control. Camera pitch never changes.
+const SLOW_ROTATION_RADIANS_PER_MS = 2 * Math.PI / 24000;
 export function createSlowRotation({step,canRun,requestFrame=globalThis.requestAnimationFrame?.bind(globalThis),cancelFrame=globalThis.cancelAnimationFrame?.bind(globalThis)}){
   let frame=null,last=null,epoch=0;
   function stop(){epoch++;if(frame!==null)cancelFrame?.(frame);frame=null;last=null;}
   function start(){stop();if(!requestFrame||!cancelFrame||!canRun())return false;const ticket=epoch;
-    const tick=now=>{if(ticket!==epoch)return;frame=null;if(!canRun()){stop();return;}if(last!==null)step(Math.max(0,Math.min(100,now-last))*Math.PI/30000);last=now;frame=requestFrame(tick);};
+    const tick=now=>{if(ticket!==epoch)return;frame=null;if(!canRun()){stop();return;}if(last!==null)step(Math.max(0,Math.min(100,now-last))*SLOW_ROTATION_RADIANS_PER_MS);last=now;frame=requestFrame(tick);};
     frame=requestFrame(tick);return true;
   }
   return {start,stop};

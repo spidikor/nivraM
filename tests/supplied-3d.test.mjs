@@ -14,7 +14,10 @@ for(const property of ['CHG=9','MASS=401','CFG=1','VAL=1']){assert.equal(await c
 assert.equal(await ctl.loadBytes(new TextEncoder().encode(unsupported3000.replace('0 CHG=1','1000000'))),false);assert.equal(ctl.getState().model,old);
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}};gate=deferred();let pending=ctl.loadBytes(bytes);ctl.close();gate.resolve();assert.equal(await pending,false);assert.equal(ctl.getState().model,old);assert(nodes['supplied-3d-open'].focused);
 ctl.open();gate=deferred();pending=ctl.loadBytes(bytes);let saved=gate;gate=null;assert(await ctl.loadBytes(new TextEncoder().encode(raw.replace('water','replacement'))));saved.resolve();assert.equal(await pending,false);assert(ctl.getState().model.sourceText.startsWith('replacement'));
-await nodes['supplied-3d-scene'].fire('pointerdown',{button:0,clientX:1,clientY:1,pointerId:1});await nodes['supplied-3d-scene'].fire('pointermove',{clientX:31,clientY:21,pointerId:1});assert.equal(ctl.getState().view.yaw,.3);assert.equal(ctl.getState().model.atoms[1].z,.2);ctl.destroy();console.log('PASS supplied-coordinate parser/provenance/projection and bounded fake-DOM controller: controls, input failure retention, exact export, stale/closed asynchronous load exclusion. Not visual/browser qualification.');
+let prevented=false;
+await nodes['supplied-3d-scene'].fire('pointerdown',{button:0,clientX:1,clientY:1,pointerId:1,preventDefault(){prevented=true;}});
+assert(prevented);
+await nodes['supplied-3d-scene'].fire('pointermove',{clientX:31,clientY:21,pointerId:1});assert.equal(ctl.getState().view.yaw,.3);assert.equal(ctl.getState().model.atoms[1].z,.2);ctl.destroy();console.log('PASS supplied-coordinate parser/provenance/projection and bounded fake-DOM controller: controls, input failure retention, exact export, stale/closed asynchronous load exclusion. Not visual/browser qualification.');
 // Generated results deliberately bypass the restrictive supplied-MOL parser.
 let revision=1;const observers=new Set(),graph={atoms:[{id:'source-o',symbol:'O',x:0,y:0}],bonds:[]};
 const doc={ready:Promise.resolve(),getSnapshot:()=>({revision,document:{graph}}),subscribe:fn=>{observers.add(fn);return ()=>observers.delete(fn)}};

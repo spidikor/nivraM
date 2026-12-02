@@ -25,7 +25,7 @@ export function mountSupplied3d({dom=document,cryptoApi=globalThis.crypto,downlo
   function pngEnabled(){if(exportPng)exportPng.disabled=!model;}
   const randomId=()=>Array.from((cryptoApi.getRandomValues?cryptoApi:globalThis.crypto).getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
   function cancelRecovery(){const job=recovery;recovery=null;if(job){clearTimeout(job.timer);job.controller.abort();if(job.sent)post((job.route||'coordinate-recovery')+'/cancel',{clientId:job.clientId,jobId:job.jobId,expiresAt:job.expiresAt}).catch(()=>{});}if(cancelButton)cancelButton.disabled=true;}
-  const handlers=[];function on(node,type,fn){if(!node)return;node.addEventListener(type,fn);handlers.push(()=>node.removeEventListener(type,fn));}
+  const handlers=[];function on(node,type,fn,options){if(!node)return;node.addEventListener(type,fn,options);handlers.push(()=>node.removeEventListener(type,fn,options));}
   const generateButton=find('supplied-3d-generate'),cancelButton=find('supplied-3d-cancel');
   const post=request|| (async(action,data,options={})=>{const response=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Nivram-Token':dom.querySelector('meta[name="nivram-token"]').content},body:JSON.stringify(data),...options});const text=await response.text();if(new TextEncoder().encode(text).length>524288)throw new Error('Local validation response exceeds its bound.');const result=parseRecordJson(text,524288);if(!response.ok)throw new Error(result.error||'Local generation request failed.');return result;});
   const conformers=createConformerController({getDocument,request:post,onClearGuidance:()=>globalThis.window?.dispatchEvent(new CustomEvent('nivram-stereo-clear')),onDenial:detail=>{if(dialog.open){stereoReviewClose=true;dialog.close();}globalThis.window?.dispatchEvent(new CustomEvent('nivram-stereo-denial',{detail}));},cryptoApi:{subtle:cryptoApi.subtle,getRandomValues:bytes=>(cryptoApi.getRandomValues?cryptoApi:globalThis.crypto).getRandomValues(bytes)},onState:(state,text)=>{conformerPending=state==='pending';if(generateButton)generateButton.disabled=state==='pending';if(cancelButton)cancelButton.disabled=state!=='pending';message(text,state==='error');},onResult:result=>{cancelRecovery();generation++;recoveredRecord=null;model=result.scene;provenance=result.provenance;view={yaw:0,pitch:0,zoom:1};tables();measurements.reset();draw();exportMol.disabled=exportProvenance.disabled=false;exportMol.textContent='Download generated 3D MOL';pngEnabled();},onInvalidate:reason=>{if(model?.kind==='generated_coordinates'){generation++;model=null;stopRotation();pngEnabled();provenance=null;exportMol.disabled=exportProvenance.disabled=true;atomRows.replaceChildren();bondRows.replaceChildren();provenanceView.textContent='Generated source is no longer current.';measurements.reset();draw();message(reason);}}});
@@ -34,19 +34,76 @@ export function mountSupplied3d({dom=document,cryptoApi=globalThis.crypto,downlo
   function message(text,error=false){status.textContent=text;status.classList.toggle('supplied-3d-error',error);}
   function save(bytes,type,name){if(download){download(bytes,type,name);return;}const blob=new Blob([bytes],{type}),url=URL.createObjectURL(blob),a=dom.createElement('a');a.href=url;a.download=name;dom.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function svg(tag,attrs){const n=dom.createElementNS(SVG,tag);for(const [key,value] of Object.entries(attrs))n.setAttribute(key,String(value));return n;}
-  function draw(){
-    scene.replaceChildren();scene.setAttribute('viewBox','0 0 640 400');
-    if(!model){const t=svg('text',{x:320,y:200,'text-anchor':'middle',fill:'#536176'});t.textContent='Open a 3D MOL or generate from the current drawing';scene.append(t);return;}
+  let preparedScene=null;
+  scene.setAttribute('viewBox','0 0 640 400');
+  function prepareScene(){
     const displayModel=generatedDisplayModel(model);
-    const space=display.style==='space-filling'&&spaceFillingAvailable(displayModel),hydrogens=hydrogenDisplay(displayModel,display.hydrogens);
+    const space=display.style==='space-filling'&&spaceFillingAvailable(displayModel);
+    const hydrogens=hydrogenDisplay(displayModel,display.hydrogens);
     const notice=`${space?'Space-filling: RDKit 2025.09.4 conventional van der Waals radii (Å); orthographic sphere schematic, not an exact molecular surface.':display.style==='space-filling'?'Space-filling unavailable for one or more elements: showing ball-and-stick without guessed radii.':'Ball-and-stick: illustrative sphere sizes.'} ${display.hydrogens==='implicit'?`Implicit display: ${hydrogens.hidden.size} ordinary coordinate-bearing H atoms condensed into parent labels. Special H remains explicit. ${hydrogens.unresolved} H retained because complete matching source annotations are unavailable.`:'Explicit display: only H atoms with existing coordinates are shown.'} ${model.generatedHydrogens?'Embedding-generated H coordinates are retained in a separate display attachment. Special source H remains explicit; recovered attachments are internally checked, not authenticated.':'Missing H counts and positions are not inferred or generated.'} Source coordinates and exports are unchanged; PNG reopening does not restore display settings.`;
     if(displayNote&&displayNote.textContent!==notice)displayNote.textContent=notice;
-    const points=projectDisplay(displayModel,view,space),objects=[];
+    const layers=[];
     let renderedAtoms=0,renderedBonds=0,bondStrokes=0;
-    for(const bond of displayModel.bonds){if(space||hydrogens.hidden.has(bond.a)||hydrogens.hidden.has(bond.b))continue;renderedBonds++;const a=points[bond.a-1],b=points[bond.b-1];objects.push({z:(a.z+b.z)/2,draw:()=>{const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy)||1,n=[1.5,4].includes(bond.order)?1:bond.order;
-      for(let i=0;i<n;i++){bondStrokes++;const offset=(i-(n-1)/2)*5;scene.append(svg('line',{x1:a.x-dy/length*offset,y1:a.y+dx/length*offset,x2:b.x-dy/length*offset,y2:b.y+dx/length*offset,stroke:'#5c6675','stroke-width':3,...([1.5,4].includes(bond.order)?{'stroke-dasharray':'6 4'}:{})}));}}});}
-    for(const a of points.filter(p=>!hydrogens.hidden.has(p.id)))objects.push({z:a.z,draw:()=>{renderedAtoms++;const group=svg('g',{'data-atom':a.id}),title=svg('title',{});title.textContent=`Atom ${a.id}: ${a.element}; charge ${a.charge??'unverified'}, isotope ${a.isotope===0?'not specified':a.isotope??'unverified'}, atom map ${a.atomMap??'not available'}; ${radicalLabel(a)}`;group.append(title,svg('circle',{cx:a.x,cy:a.y,r:a.r,fill:COLORS[a.element]||'#8b7c73',stroke:'#253248','stroke-width':1.5}));const label=svg('text',{x:a.x,y:a.y+4,'text-anchor':'middle',fill:a.element==='H'?'#202737':'#fff','font-size':12,'font-weight':'bold'});label.textContent=`${a.isotope||''}${a.element}${a.charge?`${Math.abs(a.charge)===1?'':Math.abs(a.charge)}${a.charge>0?'+':'−'}`:''}`;if(Object.hasOwn(a,'radicalCode'))label.textContent+=` [RAD${a.radicalCode}]`;if(hydrogens.counts.has(a.id))label.textContent+=` [H${hydrogens.counts.get(a.id)>1?hydrogens.counts.get(a.id):''}]`;group.append(label);scene.append(group);}});
-    objects.sort((a,b)=>a.z-b.z).forEach(o=>o.draw());scene.setAttribute('aria-label',`${model.kind==='recovered_coordinates'?'Recovered':model.kind==='generated_coordinates'?'Generated':'Supplied'} 3D molecular coordinate view. Canonical source: ${model.atoms.length} atoms and ${model.bonds.length} bonds. Display model: ${displayModel.atoms.length} atoms and ${displayModel.bonds.length} bonds. Current rendering: ${renderedAtoms} atom spheres, ${renderedBonds} bonds drawn, ${bondStrokes} bond line strokes. ${notice} Use controls or arrow keys to rotate. ${model.kind==='recovered_coordinates'?RECOVERY_WARNING+(provenance?.validation?.schema==='nivram-supplied-3d-validation/1'?' '+SUPPLIED_VALIDATION_WARNING:''):model.kind==='generated_coordinates'?'Generated geometry is a model, not an experimental structure.':provenance?.validation?SUPPLIED_VALIDATION_WARNING:'Geometry is not chemically validated.'}`);
+    for(const bond of displayModel.bonds){
+      if(space||hydrogens.hidden.has(bond.a)||hydrogens.hidden.has(bond.b))continue;
+      renderedBonds++;
+      const dashed=[1.5,4].includes(bond.order);
+      const count=dashed?1:bond.order;
+      const nodes=Array.from({length:count},()=>svg('line',{
+        x1:0,y1:0,x2:0,y2:0,stroke:'#5c6675','stroke-width':3,...(dashed?{'stroke-dasharray':'6 4'}:{})
+      }));
+      bondStrokes+=count;
+      layers.push({nodes,project(points){
+        const a=points[bond.a-1],b=points[bond.b-1];
+        const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy)||1;
+        nodes.forEach((line,i)=>{
+          const offset=(i-(count-1)/2)*5;
+          line.setAttribute('x1',a.x-dy/length*offset);line.setAttribute('y1',a.y+dx/length*offset);
+          line.setAttribute('x2',b.x-dy/length*offset);line.setAttribute('y2',b.y+dx/length*offset);
+        });
+        return (a.z+b.z)/2;
+      }});
+    }
+    for(const atom of displayModel.atoms){
+      if(hydrogens.hidden.has(atom.id))continue;
+      renderedAtoms++;
+      const group=svg('g',{'data-atom':atom.id}),title=svg('title',{});
+      title.textContent=`Atom ${atom.id}: ${atom.element}; charge ${atom.charge??'unverified'}, isotope ${atom.isotope===0?'not specified':atom.isotope??'unverified'}, atom map ${atom.atomMap??'not available'}; ${radicalLabel(atom)}`;
+      const circle=svg('circle',{cx:0,cy:0,r:0,fill:COLORS[atom.element]||'#8b7c73',stroke:'#253248','stroke-width':1.5});
+      const label=svg('text',{x:0,y:0,'text-anchor':'middle',fill:atom.element==='H'?'#202737':'#fff','font-size':12,'font-weight':'bold'});
+      label.textContent=`${atom.isotope||''}${atom.element}${atom.charge?`${Math.abs(atom.charge)===1?'':Math.abs(atom.charge)}${atom.charge>0?'+':'−'}`:''}`;if(Object.hasOwn(atom,'radicalCode'))label.textContent+=` [RAD${atom.radicalCode}]`;if(hydrogens.counts.has(atom.id))label.textContent+=` [H${hydrogens.counts.get(atom.id)>1?hydrogens.counts.get(atom.id):''}]`;
+      group.append(title,circle,label);
+      layers.push({nodes:[group],project(points){
+        const position=points[atom.id-1];
+        circle.setAttribute('cx',position.x);circle.setAttribute('cy',position.y);circle.setAttribute('r',position.r);
+        label.setAttribute('x',position.x);label.setAttribute('y',position.y+4);
+        return position.z;
+      }});
+    }
+    scene.setAttribute('aria-label',`${model.kind==='recovered_coordinates'?'Recovered':model.kind==='generated_coordinates'?'Generated':'Supplied'} 3D molecular coordinate view. Canonical source: ${model.atoms.length} atoms and ${model.bonds.length} bonds. Display model: ${displayModel.atoms.length} atoms and ${displayModel.bonds.length} bonds. Current rendering: ${renderedAtoms} atom spheres, ${renderedBonds} bonds drawn, ${bondStrokes} bond line strokes. ${notice} Use controls or arrow keys to rotate. ${model.kind==='recovered_coordinates'?RECOVERY_WARNING+(provenance?.validation?.schema==='nivram-supplied-3d-validation/1'?' '+SUPPLIED_VALIDATION_WARNING:''):model.kind==='generated_coordinates'?'Generated geometry is a model, not an experimental structure.':provenance?.validation?SUPPLIED_VALIDATION_WARNING:'Geometry is not chemically validated.'}`);
+    return {model,style:display.style,hydrogens:display.hydrogens,displayModel,space,layers,order:null};
+  }
+  function draw(){
+    if(!model){
+      preparedScene=null;
+      const hint=svg('text',{x:320,y:200,'text-anchor':'middle',fill:'#536176'});
+      hint.textContent='Open a 3D MOL or generate from the current drawing';
+      scene.replaceChildren(hint);return;
+    }
+    if(preparedScene?.model!==model||preparedScene.style!==display.style||preparedScene.hydrogens!==display.hydrogens){
+      preparedScene=prepareScene();
+    }
+    const frame=preparedScene,points=projectDisplay(frame.displayModel,view,frame.space);
+    // Keep canonical tie order for equal depths, regardless of the preceding frame.
+    const order=frame.layers.map(layer=>({layer,z:layer.project(points)}))
+      .sort((a,b)=>a.z-b.z).flatMap(item=>item.layer.nodes);
+    if(frame.order&&order.every((node,i)=>node===frame.order[i]))return;
+    if(!frame.order||!scene.insertBefore)scene.replaceChildren(...order);
+    else for(let i=0;i<order.length;i++){
+      const current=scene.children[i];
+      if(current!==order[i])scene.insertBefore(order[i],current);
+    }
+    frame.order=order;
   }
   function cells(row,values){for(const value of values){const td=dom.createElement('td');td.textContent=String(value);row.append(td);}}
   function tables(){atomRows.replaceChildren();bondRows.replaceChildren();for(const a of model.atoms){const row=dom.createElement('tr');cells(row,[a.id,a.element,a.x,a.y,a.z,a.charge??'not validated',a.isotope===0?'not specified':a.isotope??'not validated',a.sourceId??'—',a.atomMap??'—',a.declarations?.CFG??'not declared',a.declarations?.VAL??'not declared',radicalLabel(a)]);atomRows.append(row);}for(const b of model.bonds){const row=dom.createElement('tr');cells(row,[b.id,b.a,b.b,[1.5,4].includes(b.order)?'aromatic':b.order,b.declarations?.CFG??'not declared']);bondRows.append(row);}provenanceView.textContent=JSON.stringify(provenance,null,2);}
@@ -93,9 +150,50 @@ export function mountSupplied3d({dom=document,cryptoApi=globalThis.crypto,downlo
   on(input,'change',async()=>{cancelRecovery();conformers.cancel();const file=input.files?.[0];if(!file)return;const ticket=++generation;try{if(file.size>MAX_MOL_BYTES)throw new Error('Choose a MOL file no larger than 256 KiB.');const bytes=new Uint8Array(await file.arrayBuffer());if(ticket!==generation||destroyed)return;await loadBytes(bytes);}catch(error){if(ticket===generation)message(`Not loaded: ${error.message} Previous view is retained.`,true);}finally{input.value='';}});
   for(const button of dialog.querySelectorAll('[data-3d-action]'))on(button,'click',()=>transform(button.dataset['3dAction']));
   on(scene,'keydown',event=>{if(event.ctrlKey||event.altKey||event.metaKey)return;const action={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down','+':'in','=':'in','-':'out',Home:'fit'}[event.key];if(action){event.preventDefault();transform(action);}});
-  on(scene,'pointerdown',event=>{if(event.button!==0||!model)return;drag={x:event.clientX,y:event.clientY,id:event.pointerId};scene.setPointerCapture(event.pointerId);});
-  on(scene,'pointermove',event=>{if(!drag||drag.id!==event.pointerId)return;view.yaw+=(event.clientX-drag.x)/100;view.pitch+=(event.clientY-drag.y)/100;drag={x:event.clientX,y:event.clientY,id:event.pointerId};draw();});
-  for(const name of ['pointerup','pointercancel','lostpointercapture'])on(scene,name,()=>{drag=null;});
+  let suppressPointerClick=false;
+  const pointerHost=dom.defaultView||scene;
+  on(scene,'pointerdown',event=>{
+    if(event.button!==0||event.isPrimary===false||!model||drag)return;
+    suppressPointerClick=false;
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,orbiting:false};
+    event.preventDefault();
+    scene.focus({preventScroll:true});
+  });
+  on(pointerHost,'pointermove',event=>{
+    if(!drag||event.pointerId!==drag.id)return;
+    const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+    if(!drag.orbiting){
+      if(Math.hypot(dx,dy)<4)return;
+      drag.orbiting=true;
+      scene.setPointerCapture(drag.id);
+    }
+    view.yaw+=dx/100;view.pitch+=dy/100;
+    drag.x=event.clientX;drag.y=event.clientY;
+    draw();
+  });
+  function endOrbit(event){
+    if(!drag||event.pointerId!==drag.id)return;
+    if(event.type==='lostpointercapture'&&event.target!==scene&&scene.hasPointerCapture(drag.id))return;
+    suppressPointerClick=drag.orbiting||event.type!=='pointerup';
+    const id=drag.id;drag=null;
+    if(scene.hasPointerCapture?.(id))scene.releasePointerCapture(id);
+  }
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])on(pointerHost,type,endOrbit);
+  on(pointerHost,'blur',()=>{if(drag){suppressPointerClick=true;drag=null;}});
+  on(scene,'click',event=>{
+    if(suppressPointerClick&&event.detail!==0){event.preventDefault();event.stopImmediatePropagation();}
+    suppressPointerClick=false;
+  },true);
+  // Font attributes retain the original export geometry. Only live SVG text
+  // gets a minimum readable size as the fixed viewBox fits the viewport.
+  let labelObserver;
+  if(typeof ResizeObserver==='function'){
+    labelObserver=new ResizeObserver(([entry])=>{
+      const {width,height}=entry.contentRect,scale=Math.min(width/640,height/400);
+      if(scale>0)scene.style.setProperty('--live-3d-label-size',Math.min(22,Math.max(12,12/scale))+'px');
+    });
+    labelObserver.observe(scene);
+  }
   on(exportMol,'click',()=>{if(model?.kind==='generated_coordinates'&&!conformers.assertCurrent())return;if(model)save(new TextEncoder().encode(model.sourceText),'chemical/x-mdl-molfile',model.kind==='recovered_coordinates'?'recovered-3d.mol':model.kind==='generated_coordinates'?'generated-3d.mol':'supplied-3d.mol');});
   on(exportProvenance,'click',()=>{if(model?.kind==='generated_coordinates'&&!conformers.assertCurrent())return;if(provenance)save(new TextEncoder().encode(JSON.stringify(provenance,null,2)+'\n'),'application/json',model?.kind==='recovered_coordinates'?'recovered-3d-provenance.json':provenance.generated?'generated-3d-provenance.json':'supplied-3d-provenance.json');});
   async function loadPng(bytes){
@@ -157,6 +255,6 @@ export function mountSupplied3d({dom=document,cryptoApi=globalThis.crypto,downlo
   });
   on(exportPng,'click',exportPngView);
   on(pngInput,'change',async()=>{cancelRecovery();conformers.cancel();const file=pngInput.files?.[0];if(!file)return;const ticket=++generation;try{if(file.size>MAX_3D_PNG_BYTES)throw new Error('Choose a PNG no larger than 32 MiB.');const bytes=new Uint8Array(await file.arrayBuffer());if(ticket!==generation||destroyed)return;await loadPng(bytes);}catch(error){if(ticket===generation)message(`Not loaded: ${error.message} Previous view is retained.`,true);}finally{pngInput.value='';}});
-  draw();return {open,close,loadBytes,loadPng,exportPng:exportPngView,generate,getState:()=>({model,provenance,view:{...view},display:{...display}}),destroy:()=>{continuation.destroy();measurements.destroy();destroyed=true;stopRotation();cancelRecovery();conformers.destroy();generation++;handlers.forEach(fn=>fn());if(dialog.open)dialog.close();}};
+  draw();return {open,close,loadBytes,loadPng,exportPng:exportPngView,generate,getState:()=>({model,provenance,view:{...view},display:{...display}}),destroy:()=>{labelObserver?.disconnect();continuation.destroy();measurements.destroy();destroyed=true;stopRotation();cancelRecovery();conformers.destroy();generation++;handlers.forEach(fn=>fn());if(dialog.open)dialog.close();}};
 }
 if(typeof document!=='undefined')mountSupplied3d();

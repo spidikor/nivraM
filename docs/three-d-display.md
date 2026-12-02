@@ -9,7 +9,7 @@ initially; points on the rear hemisphere move
 oppositely, as expected for rotation rather than translation. Automatic motion never
 changes pitch. Changing direction while rotating keeps the current camera and
 reverses the next animation step without starting another loop. Choosing a direction
-while stopped does not start motion. One revolution takes approximately 60 seconds of active animation
+while stopped does not start motion. One revolution takes 24 seconds of active animation
 at normal frame cadence. Long frame gaps are capped at 100 ms per update. Closing,
 destroying, hiding the document, or enabling reduced motion stops and unchecks it.
 Showing the document or reopening never restarts it automatically.
