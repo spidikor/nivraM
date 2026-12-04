@@ -2,7 +2,8 @@ import {requestImport} from './modules/import-contract.mjs';
 import {requestRender} from './modules/render-contract.mjs';
 import {mountComparison} from './modules/comparison.mjs';
 import {mountStereoInspector} from './modules/stereo-inspector.mjs';
-import {insertFragment,assertFragmentRender} from './modules/fragments.mjs';
+import {insertFragment,assertFragmentRender,assertFragmentInterchange} from './modules/fragments.mjs';
+import {initializeStructureCommands} from './modules/structure-clipboard.mjs';
 import {initializeFragmentShelf} from './modules/fragment-shelf.mjs';
 import {mountStereoGuidance} from './modules/stereo-guidance.mjs';
 import {valenceFeedback,paintValenceFeedback} from './modules/valence-feedback.mjs';
@@ -36,7 +37,7 @@ const empty=()=>({atoms:[],bonds:[]});
 let graph=empty(),scene=null,tool='select',element='C',selected=new Set(),selectedBonds=new Set();
 let style={bondWidth:4.2,labelSize:36,bondSpacing:0.14,labelPadding:0.04,color:true,hashBondStyle:'engine'};
 let busy=false,drag=null,view={x:0,y:0,width:800,height:500},activeJob=null;
-let keyboardEditor=null,fragmentShelf=null;
+let keyboardEditor=null,fragmentShelf=null,structureCommands=null;
 let canvasMenu=null;
 let elementEntry=null,elementPalette=null,hover=null,autoFit=true,resizeFitPending=false;
 let symbolPreview=null;
@@ -64,7 +65,8 @@ function setBusy(value,label='Working…'){
   if(value){canvasMenu?.close();elementPalette?.close();}
   busy=value;document.body.classList.toggle('busy',value);$('request-status').textContent=value?label:'Ready';
   for(const id of ['export-width','margin-mode','margin-value','transparent-background','reset-margin','export-svg-button','remove-chemistry-metadata'])$(id).disabled=value;
-  keyboardEditor?.refresh();fragmentShelf?.refresh();
+  keyboardEditor?.refresh();fragmentShelf?.refresh();structureCommands?.refresh();
+  $('delete-button').disabled=busy||!(selected.size||selectedBonds.size);
   // Consume a resize synchronously at the busy boundary, including rejection
   // and cancellation. Read the current drawing/mode; retain no old view/job.
   if(!value&&resizeFitPending){resizeFitPending=false;if(autoFit)fit();}
@@ -288,10 +290,18 @@ function paintSelection(){
   for(const b of graph.bonds){if(selectedBonds.has(b.id)){const a=pos.get(b.begin),c=pos.get(b.end);mark('line',{x1:a.x,y1:a.y,x2:c.x,y2:c.y,stroke:'var(--selection-stroke)','stroke-width':8,opacity:.2});}}
   for(const id of selected){const p=pos.get(id);if(p)mark('circle',{cx:p.x,cy:p.y,r:11,fill:'var(--selection-fill)','fill-opacity':.10,stroke:'var(--selection-stroke)','stroke-width':1.4});}
   const atom=selected.size===1?graph.atoms.find(a=>a.id===[...selected][0]):null;
-  $('atom-info').textContent=atom?`${atom.symbol} · ${atom.id}`:'Select one atom to edit.';
+  const summary=selected.size+' atom'+(selected.size===1?'':'s')+', '+selectedBonds.size+' bond'+(selectedBonds.size===1?'':'s');
+  $('atom-info').textContent=atom?`${atom.symbol} · ${atom.id}`:selected.size||selectedBonds.size?summary+' selected.':'Select one atom to edit.';
   for(const id of ['atom-charge','atom-isotope','atom-radicals','apply-atom'])$(id).disabled=!atom;
   $('atom-charge').value=atom?.charge||0;$('atom-isotope').value=atom?.isotope||0;$('atom-radicals').value=atom?.radicals||0;
   keyboardEditor?.refresh();
+  structureCommands?.refresh();
+  $('delete-button').disabled=busy||!(selected.size||selectedBonds.size);
+}
+function setSelection(atoms,bonds){
+  selected=new Set(atoms);
+  selectedBonds=new Set(bonds);
+  paintSelection();
 }
 function setTool(value){elementEntry?.close();cancelDrag();tool=value;for(const b of document.querySelectorAll('[data-tool]')){const active=b.dataset.tool===value;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}
   const hints={select:'Select atoms, drag a selection rectangle, or drag selected atoms.',atom:`Click an atom to change it to ${element}, or click empty space to add one.`,bond:'Drag from an atom to create a bond. Click a bond to change its type.',ring:'Click empty space, an atom, or a bond to place a ring.',erase:'Click an atom or bond, or drag from empty space to erase atoms on release.'};
@@ -514,7 +524,7 @@ document.addEventListener('keydown',event=>{
   const hotkeys={v:'select',a:'atom',b:'bond',r:'ring',e:'erase'};if(hotkeys[event.key.toLowerCase()])setTool(hotkeys[event.key.toLowerCase()]);
 });
 window.addEventListener('beforeunload',event=>{if(documentStore.getSnapshot().dirty){event.preventDefault();event.returnValue='';}});
-function cancelPending(){cancelDrag();void elementEntry?.cancel();keyboardEditor?.cancel();cancelCleanup();jobs.cancelAll();if(activeJob){activeJob=null;setBusy(false);}}
+function cancelPending(){cancelDrag();void elementEntry?.cancel();keyboardEditor?.cancel();structureCommands?.cancel();cancelCleanup();jobs.cancelAll();if(activeJob){activeJob=null;setBusy(false);}}
 document.addEventListener('pointerdown',event=>{if(event.target!==svg&&!svg.contains(event.target))elementEntry?.close();},true);
 new ResizeObserver(()=>{
   elementEntry?.close();
@@ -551,24 +561,57 @@ window.nivramDocument=Object.freeze({
     finally{signal?.removeEventListener('abort',abort);job.finish();}
   }
 });
-async function insertReusableFragment(fragment,source){
+async function insertReusableFragment(fragment,source,{selectCopy=false}={}){
   if(busy)return false;
   if(source.revision!==documentStore.getSnapshot().revision)throw new Error('The drawing changed. Choose the fragment again.');
-  const candidate=insertFragment(source.document.graph,fragment,uid);
+  const candidate=insertFragment(source.document.graph,fragment,uid,{clipboard:selectCopy});
   const baseProject=validateProject({...source.document,graph:candidate.graph});
-  return runDocumentOperation('render',{graph:candidate.graph,style:baseProject.style},{baseProject,
-    shouldFit:true,resetSelection:true,label:'Checking disconnected fragment copy…',
+  const accepted=await runDocumentOperation('render',{graph:candidate.graph,style:baseProject.style},{baseProject,
+    shouldFit:true,resetSelection:true,rememberView:selectCopy,label:'Checking disconnected fragment copy…',
     verifyResult:result=>assertFragmentRender(candidate.graph,result,baseProject.style)});
+  if(accepted&&selectCopy&&documentStore.getSnapshot().revision===source.revision+1){
+    setTool('select');
+    setSelection(candidate.createdAtomIds,candidate.createdBondIds);
+    svg.focus();
+    notify('Pasted a new fragment. Undo removes this copy.');
+  }
+  return accepted;
 }
 fragmentShelf=initializeFragmentShelf({document,getSnapshot:documentStore.getSnapshot,
   getSelection:()=>({atoms:[...selected],bonds:[...selectedBonds]}),isBusy:()=>busy,
   insert:insertReusableFragment,duplicate:insertReusableFragment});
+async function convertClipboardMol(source,{graph:outgoing,mol}){
+  if(busy||documentStore.getSnapshot().revision!==source.revision)throw new Error('The drawing changed. Try again.');
+  const task=jobs.begin('clipboard-conversion');
+  activeJob=task;setBusy(true,outgoing?'Checking MOL copy…':'Reading MOL…');
+  try{
+    const text=outgoing?(await api('export-mol',{graph:outgoing},task)).text:mol;
+    task.assertCurrent();
+    const result=await api('import',{source:text,style:source.document.style},task);
+    task.assertCurrent();
+    if(!outgoing)return result.graph;
+    assertFragmentInterchange(outgoing,result.graph);
+    return text;
+  }finally{
+    task.finish();
+    if(activeJob===task){activeJob=null;setBusy(false);}
+  }
+}
+async function pasteStructure(fragment,source){
+  const incoming=fragment.graph??await convertClipboardMol(source,fragment);
+  return insertReusableFragment(incoming,source,{selectCopy:true});
+}
+structureCommands=initializeStructureCommands({document,canvas:svg,getSnapshot:documentStore.getSnapshot,
+  getSelection:()=>({atoms:[...selected],bonds:[...selectedBonds]}),
+  setSelection:(atoms,bonds)=>{setTool('select');setSelection(atoms,bonds);},
+  isSelect:()=>tool==='select'&&!drag&&!elementPalette?.isOpen(),isBusy:()=>busy,
+  insert:pasteStructure,convertMol:(graph,source)=>convertClipboardMol(source,{graph}),notify});
 window.addEventListener('pywebviewready',()=>void fragmentShelf.reload());
 window.addEventListener('nivram-close-review',()=>fragmentShelf.beginClose());
 window.addEventListener('nivram-close-review-ended',()=>fragmentShelf.endClose());
 keyboardEditor=initializeKeyboardEditor({document,getState:documentStore.getSnapshot,
   getSelection:()=>({atoms:[...selected],bonds:[...selectedBonds]}),
-  setSelection:(atoms,bonds)=>{selected=new Set(atoms);selectedBonds=new Set(bonds);paintSelection();},
+  setSelection,
   commit:(next,options)=>change(next,{...options,proposedEdit:{before:copy(graph),after:next}}),makeId:uid,isBusy:()=>busy,
   inspect:target=>{
     const layer=$('keyboard-target-overlay');layer.replaceChildren();

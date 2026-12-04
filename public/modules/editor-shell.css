@@ -1,0 +1,241 @@
+/* The application chrome shares the editor palette. Drawing ink is independent. */
+body {
+  --rail: 84px;
+  --panel: clamp(260px, 23vw, 320px);
+  --surface: #fff;
+  --chrome: #f5f7fa;
+  --quiet-ink: #4d6073;
+  --active-ink: #174e78;
+  --active-fill: #e1eef9;
+  --focus: #146bad;
+  font-family: "Segoe UI", Arial, sans-serif;
+  display: grid;
+  grid-template-rows: auto minmax(330px, 1fr) auto;
+  height: 100dvh;
+}
+:root[data-theme="dark"] body {
+  --surface: var(--theme-panel);
+  --chrome: var(--theme-raised);
+  --quiet-ink: var(--muted);
+  --active-ink: var(--theme-text);
+  --active-fill: var(--light-accent);
+  --focus: #92c9ff;
+}
+.app-header {
+  gap: 18px;
+  min-height: 52px;
+  padding: 7px 16px;
+  flex-wrap: wrap;
+}
+.app-header .wordmark { font-size: 25px; }
+.app-header .document-toolbar, :root[data-theme="dark"] .app-header .document-toolbar {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  min-height: 0;
+  gap: 4px;
+}
+.header-actions, .view-switch, .footer-actions, .structure-actions, .tool-options {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.header-actions { margin-left: auto; flex-wrap: wrap; }
+.history-actions { padding-left: 12px; margin-left: 8px; border-left: 1px solid var(--border); }
+.view-switch { gap: 0; }
+.view-switch button:first-child { border-radius: 6px 0 0 6px; }
+.view-switch button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.command-menu { position: relative; margin: 0; padding: 0; border: 0; }
+.command-menu summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  border-radius: 5px;
+  cursor: pointer;
+  list-style: none;
+}
+.command-menu summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin-top: -3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.command-menu[open] summary, .command-menu summary:hover { background: var(--chrome); }
+.command-menu > div {
+  position: absolute;
+  z-index: 55;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 210px;
+  max-height: 65dvh;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 8px 25px #142d4826;
+}
+.command-menu button:not([hidden]) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  border-color: transparent;
+  text-align: left;
+}
+.command-menu kbd { color: var(--quiet-ink); font: inherit; font-size: 12px; }
+.workspace {
+  grid-template-columns: var(--rail) minmax(0,1fr) var(--panel);
+  grid-template-rows: minmax(0,1fr);
+  height: auto;
+  min-height: 0;
+}
+.workspace:has(.inspector[hidden]) { grid-template-columns: var(--rail) minmax(0,1fr); }
+.workspace .inspector[hidden] { display: none; }
+.workspace .tools, .workspace .editor-area { height: auto; min-height: 0; }
+.workspace .tools {
+  padding: 9px 7px;
+  gap: 3px;
+  background: var(--chrome);
+  overflow-y: auto;
+}
+.tools h2 {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--quiet-ink);
+  margin: 6px 0 1px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+.tools .tool {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  margin: 0;
+  padding: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  background: transparent;
+  border-radius: 7px;
+}
+.tool-symbol { font: 500 20px/22px "Segoe UI Symbol", "Segoe UI", sans-serif; width: 24px; }
+.tools .tool:hover:enabled { background: var(--surface); border-color: var(--border); }
+.tools .tool.active, .tools .tool.active:hover, .view-switch [aria-current], .atom-toolbar .element.active {
+  background: var(--active-fill);
+  color: var(--active-ink);
+  border-color: var(--active-ink);
+  font-weight: 600;
+}
+.tools .tool.active { box-shadow: inset 3px 0 var(--active-ink); }
+.app-header button:disabled, .tools button:disabled { opacity: 1; color: #728092; border-color: var(--border); }
+.app-header :focus-visible, .workspace :focus-visible, .app-footer :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+#canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
+.editor-area .atom-toolbar { min-height: 44px; padding: 6px 12px; gap: 6px 12px; }
+.atom-toolbar .tool-options { margin: 0 0 0 auto; padding: 0; border: 0; flex-wrap: wrap; }
+.tool-options label { margin: 0; color: var(--quiet-ink); }
+.tool-options select { width: auto; max-width: 128px; padding: 4px 6px; min-height: 32px; }
+.editor-area .canvas-wrap { min-height: 120px; }
+.editor-area .canvas-bottom {
+  position: static;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  gap: 8px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.canvas-bottom #tool-hint { flex: 1; max-width: none; min-width: 120px; font-size: 12px; color: var(--quiet-ink); }
+.canvas-bottom .drawing-transform-toolbar {
+  display: flex;
+  gap: 4px;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+}
+.canvas-bottom .zoom-controls { box-shadow: none; }
+.structure-status { min-height: 27px; padding: 4px 12px; font-size: 12px; }
+.workspace .inspector {
+  grid-column: auto;
+  display: block;
+  overflow: auto;
+  padding: 16px;
+  background: var(--chrome);
+  border-left: 1px solid var(--border);
+  border-top: 0;
+}
+.inspector .atom-panel { display: block; }
+.atom-panel:has(#apply-atom:disabled) > :is(.two-fields,label,input,button,#atom-hydrogen-help) { display: none; }
+.inspector section + section { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px; }
+.inspector section h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+.inspector :is(.keyboard-panel,.fragment-panel) details { padding: 0; border: 0; }
+.inspector :is(.keyboard-panel,.fragment-panel) summary { font-size: 14px; font-weight: 600; }
+.inspector .muted { color: var(--quiet-ink); font-size: 12px; }
+.structure-actions { flex-wrap: wrap; }
+.app-footer { min-height: 30px; padding: 2px 14px; font-size: 12px; }
+.app-footer button { font-size: 12px; min-height: 28px; padding: 3px 8px; }
+.app-footer .toast {
+  position: static;
+  transform: none;
+  flex: 1 1 220px;
+  max-width: none;
+  padding: 4px 8px;
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+/* Transient messages must never resize a fitted drawing or move a pointer target. */
+@media (min-width: 801px) {
+  .app-footer { height: 44px; flex-wrap: nowrap; }
+  .app-footer :is(#save-status,.toast) { max-height: 40px; overflow: auto; }
+  .app-footer:has(.toast:not([hidden])) #save-status { max-width: 30%; }
+  .app-footer .toast { padding-block: 1px; line-height: 17px; }
+}
+#empty-state { min-width: 0; width: min(90%,360px); }
+@media (max-width: 1000px) {
+  .app-header { gap: 6px; padding: 6px 10px; }
+  .app-header .wordmark { font-size: 22px; }
+  .history-actions { padding-left: 6px; margin-left: 0; }
+}
+@media (max-height: 650px) {
+  .workspace .tools { padding-block: 4px; gap: 1px; }
+  .tools .tool { min-height: 40px; gap: 0; padding: 2px; }
+  .tools h2 { margin: 2px 0; padding-top: 3px; }
+}
+@media (max-width: 800px) {
+  body { --rail: 74px; display: block; height: auto; }
+  .workspace, .workspace:has(.inspector[hidden]) {
+    grid-template-columns: var(--rail) minmax(0,1fr);
+    grid-template-rows: max(400px,calc(100dvh - 112px)) auto;
+  }
+  .workspace .inspector { grid-column: 1/-1; border: 0; border-top: 1px solid var(--border); }
+  .header-actions { margin-left: 0; }
+  .atom-toolbar .tool-options { margin-left: 0; }
+  .editor-area .atom-toolbar { padding: 5px 8px; }
+}
+@media (max-width: 520px) {
+  .app-header .document-toolbar { order: 2; width: 100%; }
+  .command-menu summary { padding: 7px; }
+  .history-actions { border: 0; padding: 0; }
+  .editor-area .canvas-bottom { padding: 4px; gap: 4px; }
+  .canvas-bottom #tool-hint { flex-basis: 100%; }
+  .tool-options select { max-width: 85px; }
+  .command-menu:last-of-type > div { left: -70px; }
+}

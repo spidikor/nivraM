@@ -10,7 +10,7 @@ const enc=new TextEncoder();
 export async function sha256(text,cryptoApi=globalThis.crypto){return Array.from(new Uint8Array(await cryptoApi.subtle.digest('SHA-256',enc.encode(text))),b=>b.toString(16).padStart(2,'0')).join('');}
 // Copy only locally rendered primitives and inert attributes. Never serialize arbitrary
 // DOM, links, style sheets, filters, scripts, images or external resources.
-export function snapshotScene(scene,dom=document,pngLabels){
+export function snapshotScene(scene,dom=document,pngLabels,pngLines){
   const tags=new Set(['g','line','circle','text','title']);
   const attributes=new Set(['x','y','x1','y1','x2','y2','cx','cy','r','fill','stroke','stroke-width','stroke-dasharray','text-anchor','font-size','font-weight','data-atom']);
   const root=dom.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -20,7 +20,10 @@ export function snapshotScene(scene,dom=document,pngLabels){
     const next=dom.createElementNS('http://www.w3.org/2000/svg',tag);
     for(const attr of Array.from(node.attributes||[])){
       if(!attributes.has(attr.name)||/url\s*\(|[<>]/i.test(attr.value))throw new Error('Unsupported 3D scene attribute.');
-      next.setAttribute(attr.name,attr.value);
+      const geometry=tag==='line'?pngLines?.get(node):null;
+      const value=geometry&&Object.hasOwn(geometry,attr.name)?geometry[attr.name]:undefined;
+      if(value!==undefined&&!Number.isFinite(value))throw new Error('Invalid 3D line geometry.');
+      next.setAttribute(attr.name,value??attr.value);
     }
     if(tag==='text')next.textContent=pngLabels?.get(node)??node.textContent;
     else if(tag==='title')next.textContent=node.textContent;

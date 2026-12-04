@@ -177,10 +177,12 @@ test('real local routes preserve chemical colors and PNG pixels across a display
   await page.screenshot({path:path.join(artifacts,'light-editor.png')});
   await check('keyboard button activation, pressed state, and exact editor paint',async()=>{
     await page.locator('.skip-link').first().focus();
-    // The page has three skip destinations, including keyboard drawing.
-    // Traverse each real stop before asserting the first header control.
+    // The shell puts File first and the theme switch beside the status area.
     const skipLinks=await page.locator('.skip-link').count();
     for(let index=0;index<skipLinks;index++)await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),'File');
+    await page.locator('#help-button').focus();
+    await page.keyboard.press('Shift+Tab');
     assert.equal(await page.evaluate(()=>document.activeElement.id),'theme-toggle');
     await page.keyboard.press('Enter');
     assert.equal(await page.locator('#theme-toggle').getAttribute('aria-pressed'),'true');

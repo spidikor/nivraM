@@ -23,20 +23,40 @@ export function validateFragmentRecord(input){
   if(!record.graph.atoms.length)throw new Error('An empty fragment cannot be inserted.');
   return record;
 }
-export function insertFragment(input,fragment,makeId){
+export function insertFragment(input,fragment,makeId,{clipboard=false}={}){
   const graph=checkedGraph(input),source=checkedGraph(fragment);
   if(!source.atoms.length)throw new Error('An empty fragment cannot be inserted.');
   const used=new Set([...graph.atoms,...graph.bonds].map(a=>a.id));
   const fresh=prefix=>{const id=makeId?.(prefix);if(typeof id!=='string'||!id||id.length>80||used.has(id))throw new Error('New fragment entities require unique identifiers.');used.add(id);return id;};
   const ids=new Map(source.atoms.map(a=>[a.id,fresh('a')]));
-  const minX=Math.min(...source.atoms.map(a=>a.x));
-  const dx=graph.atoms.length?Math.max(...graph.atoms.map(a=>a.x))+3-minX:-minX;
-  const centerY=(Math.min(...source.atoms.map(a=>a.y))+Math.max(...source.atoms.map(a=>a.y)))/2;
-  const targetY=graph.atoms.length?(Math.min(...graph.atoms.map(a=>a.y))+Math.max(...graph.atoms.map(a=>a.y)))/2:0;
-  const atoms=source.atoms.map(a=>({...a,id:ids.get(a.id),x:a.x+dx,y:a.y+targetY-centerY}));
+  const {dx,dy}=placement(graph.atoms,source.atoms,clipboard);
+  const atoms=source.atoms.map(a=>({...a,id:ids.get(a.id),x:a.x+dx,y:a.y+dy}));
   const bonds=source.bonds.map(b=>({...b,id:fresh('b'),begin:ids.get(b.begin),end:ids.get(b.end),...(b.stereoAtoms===undefined?{}:{stereoAtoms:b.stereoAtoms.map(id=>ids.get(id))})}));
   const next=checkedGraph({atoms:[...graph.atoms,...atoms],bonds:[...graph.bonds,...bonds]});
   return {graph:next,createdAtomIds:atoms.map(a=>a.id),createdBondIds:bonds.map(b=>b.id)};
+}
+function placement(existing,incoming,clipboard){
+  const bounds=atoms=>({
+    left:Math.min(...atoms.map(a=>a.x)),right:Math.max(...atoms.map(a=>a.x)),
+    bottom:Math.min(...atoms.map(a=>a.y)),top:Math.max(...atoms.map(a=>a.y))
+  });
+  const from=bounds(incoming);
+  if(!existing.length)return clipboard?{dx:0,dy:0}:{dx:-from.left,dy:-(from.top+from.bottom)/2};
+  const to=bounds(existing);
+  const centeredY=(to.bottom+to.top-from.bottom-from.top)/2;
+  // The reusable shelf promises right-side placement and rejects overflow.
+  if(!clipboard)return {dx:to.right+3-from.left,dy:centeredY};
+  const within=(value,min,max)=>Math.max(-10000-min,Math.min(10000-max,value));
+  const x=within((to.left+to.right-from.left-from.right)/2,from.left,from.right);
+  const y=within(centeredY,from.bottom,from.top);
+  const options=[
+    {dx:to.right+3-from.left,dy:y},{dx:to.left-3-from.right,dy:y},
+    {dx:x,dy:to.top+3-from.bottom},{dx:x,dy:to.bottom-3-from.top}
+  ];
+  const position=options.find(({dx,dy})=>from.left+dx>=-10000&&from.right+dx<=10000&&
+    from.bottom+dy>=-10000&&from.top+dy<=10000);
+  if(!position)throw new Error('No room beside the drawing. Move it inward or paste into an empty document.');
+  return position;
 }
 // The render route may normalize a graph. This operation accepts only the
 // intended graph, including all old entities and copied annotations. Missing
@@ -47,4 +67,20 @@ export function assertFragmentRender(expected,result,expectedStyle=null){
     bonds:value.bonds.map(b=>({direction:0,stereo:0,stereoAtoms:[],...b}))};};
   if(expectedStyle!==null&&signature(validateProject({schema:'nivram/1',graph:expected,style:result?.scene?.style}).style)!==signature(expectedStyle))throw new Error('The chemistry engine changed drawing appearance. Nothing was inserted.');
   if(signature(normalize(expected))!==signature(normalize(result?.graph)))throw new Error('The chemistry engine changed the proposed fragment or existing drawing. Nothing was inserted.');
+}
+
+// A MOL round trip allocates its own entity IDs. Compare in file order so
+// atom order, neighbor order, coordinates and every annotation still matter.
+export function assertFragmentInterchange(expected,returned){
+  function indexed(graph){
+    const source=checkedGraph(graph);
+    const ids=new Map(source.atoms.map((a,i)=>[a.id,'a'+i]));
+    return {
+      atoms:source.atoms.map(a=>({...a,id:ids.get(a.id)})),
+      bonds:source.bonds.map((b,i)=>({...b,id:'b'+i,begin:ids.get(b.begin),end:ids.get(b.end),
+        stereoAtoms:(b.stereoAtoms??[]).map(id=>ids.get(id))}))
+    };
+  }
+  try{assertFragmentRender(indexed(expected),{graph:indexed(returned)});}
+  catch{throw new Error('MOL would change this selection. Use Copy to preserve the editable graph.');}
 }

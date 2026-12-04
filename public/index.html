@@ -8,8 +8,10 @@
 <link rel="stylesheet" href="/modules/comparison.css">
 <link rel="stylesheet" href="/modules/canvas-menu.css">
 <link rel="stylesheet" href="/modules/supplied-3d-viewer.css">
+<link rel="stylesheet" href="/modules/editor-shell.css">
 <script src="/vendor/chart.umd.min.js"></script>
 <script type="module" src="/app.mjs"></script>
+<script type="module" src="/modules/editor-shell.mjs"></script>
 <script type="module" src="/modules/desktop.mjs"></script>
 <script type="module" src="/modules/analysis.mjs"></script>
 <script type="module" src="/modules/pubchem.mjs"></script>
@@ -21,38 +23,82 @@
 <a class="skip-link" href="#keyboard-summary">Skip to keyboard drawing</a>
 <a class="skip-link" href="#inspector">Skip to properties and export</a>
 <header class="app-header">
-  <div class="brand"><span class="wordmark" role="img" aria-label="nivraM"><span aria-hidden="true">Marvin</span></span><span class="edition">LOCAL EDITOR · DEV 0.2.0</span></div>
-  <div class="header-actions"><button id="theme-toggle" type="button" class="quiet" aria-pressed="false" aria-describedby="theme-description" title="Editor view only. PNG ink keeps normal colors; white or transparent background is selected separately.">Dark mode</button><button id="help-button" class="quiet">About this build</button><span class="local-status"><i></i> Local session</span></div>
+  <div class="brand"><span class="wordmark" role="img" aria-label="nivraM"><span aria-hidden="true">Marvin</span></span></div>
+  <nav class="document-toolbar" aria-label="Document actions">
+    <details class="command-menu"><summary>File</summary><div>
+      <button id="open-button" title="Open a project (Ctrl+O)">Open project <kbd>Ctrl+O</kbd></button>
+      <button id="save-as-button" hidden>Save as…</button>
+      <button id="open-molecule-button" hidden>Open MOL or SMILES…</button>
+      <button id="recovery-button" hidden>Recovery…</button>
+      <button id="optical-setup-button" hidden>PNG recognition setup…</button>
+      <button data-panel="export-panel">Export…</button>
+    </div></details>
+    <details class="command-menu"><summary>Edit</summary><div>
+      <button id="select-all-button" aria-keyshortcuts="Control+A">Select all <kbd>Ctrl+A</kbd></button>
+      <button id="copy-structure-button" aria-keyshortcuts="Control+C" disabled>Copy <kbd>Ctrl+C</kbd></button>
+      <button id="copy-mol-button" title="Copy MOL text after checking that it preserves the selection" disabled>Copy as MOL</button>
+      <button id="paste-structure-button" aria-keyshortcuts="Control+V">Paste <kbd>Ctrl+V</kbd></button>
+      <button data-panel="keyboard-panel">Keyboard drawing…</button>
+    </div></details>
+    <details class="command-menu"><summary>View</summary><div>
+      <button data-panel="properties-panel">Properties</button>
+      <button data-panel="appearance-panel">Drawing appearance</button>
+      <button data-panel="science-panel">Population models</button>
+      <button id="samples-button">Examples…</button>
+    </div></details>
+    <div class="button-group history-actions">
+      <button id="undo-button" title="Undo (Ctrl+Z)" disabled>Undo</button>
+      <button id="redo-button" title="Redo (Ctrl+Y)" disabled>Redo</button>
+    </div>
+    <button id="save-button" title="Save project (Ctrl+S)">Save</button>
+  </nav>
+  <div class="header-actions">
+    <div class="view-switch" role="group" aria-label="Molecule view">
+      <button id="drawing-view" aria-current="true" title="Focus the 2D drawing">2D</button>
+      <button id="supplied-3d-open" title="Convert to 3D or open a 3D molecule">3D view</button>
+    </div>
+    <button id="toggle-inspector" aria-controls="inspector" aria-expanded="true">Inspector</button>
+  </div>
 </header>
-<nav class="document-toolbar" aria-label="Document actions">
-  <div class="button-group"><button id="new-button">New</button><button id="open-button">Open</button><button id="save-button">Save project</button><button id="save-as-button" hidden>Save As</button><button id="open-molecule-button" hidden>Open MOL/SMILES</button><button id="recovery-button" hidden>Recovery</button></div>
-  <span class="separator"></span><div class="button-group"><button id="undo-button" disabled>Undo</button><button id="redo-button" disabled>Redo</button></div>
-  <span class="separator"></span><button id="clean-button" class="clean-button" title="Experimental RDKit 2D layout; not verified as Marvin-equivalent">2D Clean</button><span class="clean-note">RDKit · experimental</span>
-  <div class="toolbar-end"><button id="optical-setup-button" type="button" hidden>PNG recognition setup</button><button id="image-import-button" title="Choose a PNG, drop it onto the drawing, or paste an image with Ctrl+V to review it before importing." hidden>Import PNG</button><button id="image-continue-3d" type="button" hidden title="Generate a local conformer from the just-accepted drawing">Continue to 3D</button><button id="supplied-3d-open" type="button">3D view</button><button id="import-button">Paste structure</button><button id="samples-button">Examples</button></div>
-</nav>
 <main class="workspace">
   <aside class="tools" aria-label="Drawing tools">
-    <h2>DRAW</h2>
-    <button data-tool="select" aria-label="Select tool (V)" aria-keyshortcuts="V" aria-pressed="true" class="tool active"><span class="tool-symbol">↖</span><span>Select</span><kbd>V</kbd></button>
-    <button data-tool="atom" aria-label="Atom tool (A)" aria-keyshortcuts="A" aria-pressed="false" class="tool"><span class="tool-symbol atom-symbol">C</span><span>Atom</span><kbd>A</kbd></button>
-    <button data-tool="bond" aria-label="Bond tool (B)" aria-keyshortcuts="B" aria-pressed="false" class="tool"><span class="tool-symbol">╱</span><span>Bond</span><kbd>B</kbd></button>
-    <button data-tool="ring" aria-label="Ring tool (R)" aria-keyshortcuts="R" aria-pressed="false" class="tool"><span class="tool-symbol">⬡</span><span>Ring</span><kbd>R</kbd></button>
-    <button data-tool="erase" aria-label="Erase tool (E)" aria-keyshortcuts="E" aria-pressed="false" class="tool"><span class="tool-symbol">×</span><span>Erase</span><kbd>E</kbd></button>
-    <div class="tool-options"><label for="bond-type">Bond</label><select id="bond-type"><option value="1">Single</option><option value="2">Double</option><option value="3">Triple</option><option value="wedge">Solid wedge</option><option value="dash">Hashed wedge</option></select>
-    <label for="ring-type">Ring</label><select id="ring-type"><option value="benzene">Benzene</option><option value="6">6-membered</option><option value="5">5-membered</option><option value="3">3-membered</option><option value="4">4-membered</option><option value="7">7-membered</option><option value="8">8-membered</option></select></div>
-    <div class="tool-help">Drag to draw a bond.<br>Alt-drag to pan.<br>Scroll to zoom.</div>
+    <button data-tool="select" aria-label="Select tool (V)" title="Select or move (V)" aria-keyshortcuts="V" aria-pressed="true" class="tool active"><span class="tool-symbol">↖</span>Select</button>
+    <h2>Draw</h2>
+    <button data-tool="atom" aria-label="Atom tool (A)" title="Place an atom (A)" aria-keyshortcuts="A" aria-pressed="false" class="tool"><span class="tool-symbol atom-symbol">C</span>Atom</button>
+    <button data-tool="bond" aria-label="Bond tool (B)" title="Draw a bond (B)" aria-keyshortcuts="B" aria-pressed="false" class="tool"><span class="tool-symbol">╱</span>Bond</button>
+    <button data-tool="ring" aria-label="Ring tool (R)" title="Place a ring (R)" aria-keyshortcuts="R" aria-pressed="false" class="tool"><span class="tool-symbol">⬡</span>Ring</button>
+    <h2>Annotate</h2>
+    <button id="inspect-atom" class="tool" title="Edit charge, isotope and radicals"><span class="tool-symbol" aria-hidden="true">±</span>Charge</button>
+    <h2>Edit</h2>
+    <button data-tool="erase" aria-label="Erase tool (E)" title="Erase an atom or bond (E)" aria-keyshortcuts="E" aria-pressed="false" class="tool"><span class="tool-symbol">×</span>Erase</button>
+    <button id="delete-button" class="tool" title="Delete selection (Delete)"><span class="tool-symbol" aria-hidden="true">⌫</span>Delete</button>
+    <button id="clean-button" class="tool" title="Experimental RDKit layout (Ctrl+2)"><span class="tool-symbol" aria-hidden="true">⌖</span>2D Clean</button>
   </aside>
   <section class="editor-area" aria-label="Molecule drawing">
-    <div class="atom-toolbar" aria-label="Elements"><span>Element</span><div id="elements"></div><button id="delete-button" class="quiet" title="Delete selected atoms or bonds">Delete selection</button></div>
-    <div class="drawing-transform-toolbar" role="group" aria-label="Rotate drawing"><button id="rotate-ccw" title="Rotate selection, or whole drawing when nothing is selected" aria-label="Rotate 30° counterclockwise">↶ 30°</button><button id="rotate-cw" title="Rotate selection, or whole drawing when nothing is selected" aria-label="Rotate 30° clockwise">↷ 30°</button></div>
+    <div class="atom-toolbar" aria-label="Drawing options">
+      <div id="elements" role="group" aria-label="Elements"></div>
+    <div class="tool-options"><label for="bond-type">Bond</label><select id="bond-type"><option value="1">Single</option><option value="2">Double</option><option value="3">Triple</option><option value="wedge">Solid wedge</option><option value="dash">Hashed wedge</option></select>
+    <label for="ring-type">Ring</label><select id="ring-type"><option value="benzene">Benzene</option><option value="6">6-membered</option><option value="5">5-membered</option><option value="3">3-membered</option><option value="4">4-membered</option><option value="7">7-membered</option><option value="8">8-membered</option></select></div>
+    </div>
     <div class="canvas-wrap" id="canvas-wrap">
       <svg id="canvas" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" role="img" aria-label="Editable molecular drawing; keyboard construction is available in the Keyboard drawing panel" tabindex="0"><g id="drawing"></g><g id="selection"></g><g id="keyboard-target-overlay" aria-hidden="true" pointer-events="none"></g><g id="gesture"></g><g id="valence-warning" aria-hidden="true" pointer-events="none"></g></svg>
-      <div id="empty-state"><div class="empty-hex">⬡</div><h1>Start with a structure.</h1><p>Draw atoms and bonds, paste SMILES,<br>or open a 2D MOL file.</p><button id="empty-import">Paste a structure</button></div>
-      <div class="canvas-bottom"><span id="tool-hint">Select atoms or drag a selection rectangle.</span><div class="zoom-controls"><button id="zoom-out" aria-label="Zoom out">−</button><button id="fit-button">Fit</button><button id="zoom-in" aria-label="Zoom in">+</button></div></div>
+      <div id="empty-state"><h1>Draw a molecule</h1><p>Choose a drawing tool or import SMILES or MOL text.</p><button id="empty-import">Paste a structure</button></div>
+
     </div>
+      <div class="canvas-bottom"><span id="tool-hint">Select atoms or drag a selection rectangle.</span><div class="drawing-transform-toolbar" role="group" aria-label="Rotate drawing"><button id="rotate-ccw" title="Rotate left 30°" aria-label="Rotate 30° counterclockwise">↶ 30°</button><button id="rotate-cw" title="Rotate right 30°" aria-label="Rotate 30° clockwise">↷ 30°</button></div><div class="zoom-controls"><button id="zoom-out" aria-label="Zoom out">−</button><button id="fit-button">Fit</button><button id="zoom-in" aria-label="Zoom in">+</button></div></div>
     <div id="structure-status" class="structure-status"><span id="counts">0 atoms · 0 bonds</span><span id="formula"></span><span id="molecular-weight"></span><span id="request-status">Starting local engine…</span></div>
   </section>
   <aside class="inspector" id="inspector" aria-label="Structure properties and export" tabindex="-1">
+    <section class="document-panel">
+      <h2>Structure</h2>
+      <div class="structure-actions">
+        <button id="new-button">New</button>
+        <button id="import-button" title="Paste SMILES or MOL text">Paste SMILES / MOL</button>
+        <button id="image-import-button" title="Review a PNG before importing" hidden>Import PNG</button>
+        <button id="image-continue-3d" hidden>Continue to 3D</button>
+      </div>
+    </section>
+    <section class="atom-panel"><h2>Selection</h2><p class="muted" id="atom-info" role="status">Select one atom to edit.</p><div class="two-fields"><div><label for="atom-charge">Charge</label><input id="atom-charge" type="number" min="-8" max="8" step="1" value="0" disabled></div><div><label for="atom-isotope">Isotope</label><input id="atom-isotope" type="number" min="0" max="400" step="1" value="0" disabled></div></div><label for="atom-radicals">Unpaired electrons (radicals)</label><input id="atom-radicals" type="number" min="0" max="8" step="1" value="0" disabled aria-describedby="atom-hydrogen-help"><p class="muted" id="atom-hydrogen-help">Hydrogen labels follow the engine’s valence rules. Imported hydrogen overrides are preserved; incompatible radical edits are rejected.</p><button id="apply-atom" class="secondary-full" disabled>Apply to atom</button></section>
     <div id="stereo-guidance-region" class="stereo-guidance-region" role="region" aria-label="Stereochemistry guidance" hidden></div>
     <section class="keyboard-panel"><details id="keyboard-editor"><summary id="keyboard-summary">Keyboard drawing</summary>
       <p id="keyboard-help" class="muted">Choose an atom, bond or empty position, then use an action. Position and movement use drawing coordinates, not physical distances. Target navigation does not change your selection. Use Tab to leave this panel.</p>
@@ -127,7 +173,6 @@
       <p id="hash-bond-style-hint" class="muted">Full-width bars with spacing proportional to line width. Provisional appearance from one black-bond example; colored hashes keep engine colors.</p>
       <label class="check-label"><input id="element-color" type="checkbox" checked> Element colors</label><button id="apply-style" class="secondary-full">Apply appearance</button>
     </section>
-    <section class="atom-panel"><h2>Selected atom</h2><p class="muted" id="atom-info">Select one atom to edit.</p><div class="two-fields"><div><label for="atom-charge">Charge</label><input id="atom-charge" type="number" min="-8" max="8" step="1" value="0" disabled></div><div><label for="atom-isotope">Isotope</label><input id="atom-isotope" type="number" min="0" max="400" step="1" value="0" disabled></div></div><label for="atom-radicals">Unpaired electrons (radicals)</label><input id="atom-radicals" type="number" min="0" max="8" step="1" value="0" disabled aria-describedby="atom-hydrogen-help"><p class="muted" id="atom-hydrogen-help">Hydrogen labels follow the engine’s valence rules. Imported hydrogen overrides are preserved; incompatible radical edits are rejected.</p><button id="apply-atom" class="secondary-full" disabled>Apply to atom</button></section>
     <section class="science-panel"><h2>maraPssiwS</h2><p class="muted">Open a supplied population model to calculate and explore its pH curves. Prediction from the drawing remains unavailable.</p>
       <button id="open-population-model" class="secondary-full" type="button" disabled>Open population model</button>
       <details><summary>Physiological pH references</summary><label for="physiology-context">Evidence-qualified context</label><select id="physiology-context"><option value="">Choose a context</option></select><p id="physiology-detail" class="evidence-detail">Select a reference context. No interval is assumed for your physiology.</p></details>
@@ -136,8 +181,7 @@
     </section>
   </aside>
 </main>
-<footer class="app-footer"><span id="save-status" role="status" aria-live="polite">Browser export mode · native recovery unavailable</span><span>Marvin visual and cleanup equivalence: not yet established</span></footer>
-<div id="toast" class="toast" role="alert" hidden></div>
+<footer class="app-footer"><span id="save-status" role="status" aria-live="polite">Browser export mode · native recovery unavailable</span><div id="toast" class="toast" role="alert" hidden></div><div class="footer-actions"><button id="theme-toggle" class="quiet" aria-pressed="false" aria-describedby="theme-description" title="Change the editor theme">Dark mode</button><button id="help-button" class="quiet" title="Build information and limitations">About this build</button></div></footer>
 <dialog id="pubchem-dialog" aria-labelledby="pubchem-title" aria-describedby="pubchem-scope">
   <div class="dialog-heading"><h2 id="pubchem-title">Review PubChem request</h2></div>
   <p id="pubchem-scope">This sends the exact SMILES below to PubChem. Do not send confidential structures unless you intend to disclose them to this provider. Cancelling before Send makes no lookup request. Once sent, a request cannot be recalled.</p>

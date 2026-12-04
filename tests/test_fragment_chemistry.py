@@ -25,7 +25,24 @@ class FragmentChemistryTests(unittest.TestCase):
                 mol = graph_to_mol(original)
                 Chem.Kekulize(mol, clearAromaticFlags=True)
                 original = mol_to_graph(mol, [a['id'] for a in original['atoms']], [b['id'] for b in original['bonds']])
-                program = "import {extractFragment,insertFragment} from './public/modules/fragments.mjs';let data='';for await (const c of process.stdin)data+=c;const g=JSON.parse(data);let i=0;process.stdout.write(JSON.stringify(insertFragment(g,extractFragment(g),p=>p+'copy'+(++i)).graph));"
+                program = """
+                    import assert from 'node:assert/strict';
+                    import {extractFragment,insertFragment} from './public/modules/fragments.mjs';
+                    import {copyStructure,readStructure} from './public/modules/structure-clipboard.mjs';
+                    let data='';
+                    for await (const chunk of process.stdin)data+=chunk;
+                    const graph=JSON.parse(data);
+                    const selection={atoms:graph.atoms.map(a=>a.id),bonds:graph.bonds.map(b=>b.id)};
+                    const copy=copyStructure(graph,selection);
+                    assert.equal(copy.omittedStereo,false);
+                    const fragment=readStructure(copy.text);
+                    assert.deepEqual(fragment,extractFragment(graph));
+                    let i=0;
+                    const pasted=insertFragment(graph,fragment,p=>p+'copy'+(++i),{clipboard:true});
+                    let j=0;
+                    assert.deepEqual(pasted,insertFragment(graph,extractFragment(graph),p=>p+'copy'+(++j)));
+                    process.stdout.write(JSON.stringify(pasted.graph));
+                """
                 run = subprocess.run(['node','--input-type=module','-e',program],input=json.dumps(original),text=True,capture_output=True,cwd=ROOT,check=True,timeout=15)
                 expected = json.loads(run.stdout)
                 result_mol = graph_to_mol(expected)

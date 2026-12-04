@@ -51,7 +51,11 @@ for conventional MOL coordinates; no experimental or unit validation is performe
 Any element outside this finite table causes an explicit, visible fallback to
 ball-and-stick, not a guessed radius. No independent primary-literature review of these provider values is claimed.
 
-Atoms are orthographic SVG disks drawn in center-depth order. Radii and centers
+Atoms are orthographic SVG disks drawn in center-depth order. Each visible bond
+stroke stops short of its own endpoint lettering and disk interiors. A stroke
+that projects entirely inside those endpoints disappears until the view turns.
+Unrelated atoms and bonds retain center and midpoint depth ordering, so a nearer
+object can still obscure a farther one. Radii and centers
 share a spatial scale, with sphere padding included in default fitting. No bonds
 are drawn in space-filling mode. This is a sphere schematic, not a per-pixel sphere
 intersection renderer, solvent-accessible surface, experimentally determined
@@ -60,8 +64,10 @@ surface or chemistry validation. Ball-and-stick uses fixed illustrative circles.
 ## Preservation and export
 
 The controls do not alter source MOL, atom/bond arrays, declarations, provenance,
-native validation or the 2D graph. PNG pixels freeze the selected display and camera
-at invocation, alongside the unchanged exact-coordinate metadata. Display choices
+native validation or the 2D graph. PNG export uses the selected display and camera
+at invocation, alongside the exact-coordinate metadata. It retains the existing
+bracketed H notation and measures bond clearance at the fixed export font size.
+Display choices
 and camera are not new metadata fields. Opening a PNG retains the viewer's current
 controls (a newly mounted viewer starts with defaults); it does not recover the
 exported display choices. Image pixels and embedded full chemistry can therefore

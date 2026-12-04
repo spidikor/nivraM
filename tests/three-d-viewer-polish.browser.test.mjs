@@ -56,6 +56,16 @@ async function loadModel(page,large=false){
 async function center(locator){
   const r=await locator.boundingBox();assert(r);return {x:r.x+r.width/2,y:r.y+r.height/2};
 }
+async function pixels(page,png){
+  return page.evaluate(async bytes=>{
+    const image=await createImageBitmap(new Blob([Uint8Array.from(bytes)],{type:'image/png'}));
+    const context=new OffscreenCanvas(image.width,image.height).getContext('2d');
+    context.drawImage(image,0,0);
+    const rgba=context.getImageData(0,0,image.width,image.height).data;
+    image.close();
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',rgba)));
+  },Array.from(png));
+}
 test('headless viewer keeps picking, orbit, vector density and dialog controls usable',async t=>{
   const browser=await testBrowser(t);
   for(const dpr of [1,1.25,2]){
@@ -93,6 +103,37 @@ test('headless viewer keeps picking, orbit, vector density and dialog controls u
       assert(await summary.evaluate(e=>e.parentElement.open));
       await page.keyboard.press('Enter');assert.equal(await summary.evaluate(e=>e.parentElement.open),false);
     }
+    await scene.scrollIntoViewIfNeeded();
+    const orbitCheck=await scene.evaluate(svg=>{
+      const atoms=[...svg.querySelectorAll('[data-atom]')];
+      const lines=[...svg.querySelectorAll('line')];
+      const center=atom=>{
+        const circle=atom.querySelector('circle');
+        return {x:circle.cx.baseVal.value,y:circle.cy.baseVal.value};
+      };
+      const closest=(x,y)=>atoms.slice().sort((a,b)=>
+        Math.hypot(center(a).x-x,center(a).y-y)-Math.hypot(center(b).x-x,center(b).y-y))[0];
+      const ends=lines.map(line=>[closest(line.x1.baseVal.value,line.y1.baseVal.value),
+        closest(line.x2.baseVal.value,line.y2.baseVal.value)]);
+      let checked=0,violations=0;
+      for(let step=0;step<48;step++){
+        for(const [i,line] of lines.entries()){
+          if(+line.getAttribute('stroke-width')===0)continue;
+          for(const [j,atom] of ends[i].entries()){
+            const x=line.getAttribute('x'+(j+1)),y=line.getAttribute('y'+(j+1));
+            const box=atom.querySelector('text').getBBox(),p=center(atom);
+            if(Math.hypot(x-p.x,y-p.y)<13||
+              (x>box.x-1&&x<box.x+box.width+1&&y>box.y-1&&y<box.y+box.height+1))violations++;
+            checked++;
+          }
+        }
+        svg.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+      }
+      return {checked,violations};
+    });
+    assert(orbitCheck.checked>40);
+    assert.equal(orbitCheck.violations,0,'Projected strokes must clear their endpoint labels during orbit');
+    await page.locator('[data-3d-action="fit"]').click();
     await scene.scrollIntoViewIfNeeded();
     await scene.evaluate(s=>{
       window.atomClicks=[];s.addEventListener('click',e=>{const g=e.target.closest('[data-atom]');if(g)window.atomClicks.push(g.dataset.atom);});
@@ -138,6 +179,15 @@ test('headless viewer keeps picking, orbit, vector density and dialog controls u
       await validateThreeDRecord(record);return record.molText;
     },Array.from(png));
     assert.equal(recovered,molecule(false).toString());
+    if(dpr===1.25){
+      await page.setViewportSize({width:480,height:540});
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const compact=page.waitForEvent('download');
+      await page.locator('#supplied-3d-export-png').click();
+      const second=await readFile(await (await compact).path());
+      assert.deepEqual(await pixels(page,second),await pixels(page,png),'PNG lettering and bonds use fixed export geometry');
+      await page.setViewportSize({width:960,height:800});
+    }
     await page.locator('#supplied-3d-file').setInputFiles({name:'invalid.mol',mimeType:'chemical/x-mdl-molfile',buffer:Buffer.from('bad input')});
     await page.waitForFunction(()=>document.querySelector('#supplied-3d-status').classList.contains('supplied-3d-error'));
     assert.match(await page.locator('#supplied-3d-status').textContent(),/Previous view is retained/);
@@ -151,4 +201,27 @@ test('headless viewer keeps picking, orbit, vector density and dialog controls u
     assert(await page.locator('#supplied-3d-open').evaluate(e=>document.activeElement===e));
     await page.close();
   }
+});
+
+test('an unrelated atom passes behind and in front of a crossing bond during orbit',async t=>{
+  const browser=await testBrowser(t),page=await openViewer(browser,1.25);
+  const mol=['Depth fixture',' '.repeat(20)+'3D','','  3  1  0  0  0  0            999 V2000',
+    '   -2.0000    0.0000    1.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    2.0000    0.0000    1.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    0.0000    0.0000   -1.0000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+    '  1  2  1  0  0  0  0','M  END',''].join('\n');
+  await page.locator('#supplied-3d-file').setInputFiles({name:'depth.mol',mimeType:'chemical/x-mdl-molfile',buffer:Buffer.from(mol)});
+  const scene=page.locator('#supplied-3d-scene');
+  await scene.locator('[data-atom="3"]').waitFor();
+  const inFront=()=>scene.evaluate(svg=>{
+    const line=svg.querySelector('line'),oxygen=svg.querySelector('[data-atom="3"]');
+    return !!(line.compareDocumentPosition(oxygen)&Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  assert.equal(await inFront(),false);
+  await scene.focus();
+  for(let i=0;i<6;i++)await page.keyboard.press('ArrowRight');
+  assert.equal(await scene.locator('line').getAttribute('stroke-width'),'0');
+  for(let i=0;i<6;i++)await page.keyboard.press('ArrowRight');
+  assert.equal(await scene.locator('line').getAttribute('stroke-width'),'3');
+  assert.equal(await inFront(),true);
 });
