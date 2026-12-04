@@ -121,6 +121,69 @@ async function selectedPoints(page){
     return {x,y};
   }));
 }
+
+test('selection highlights complete atom labels behind the ink in both themes',async t=>{
+  const page=await editor(t);
+  assert(await page.evaluate(p=>window.nivramDocument.openProject(p),project));
+  const canvas=page.locator('#canvas'),drawing=page.locator('#drawing');
+  const original=await snapshot(page),ink=await drawing.innerHTML();
+  async function artwork(){
+    const download=page.waitForEvent('download');
+    await page.locator('#export-svg-button').evaluate(button=>button.click());
+    const file=await download,stream=await file.createReadStream(),chunks=[];
+    for await(const chunk of stream)chunks.push(chunk);
+    // The exporter assigns fresh sequential IDs. Preserve which references
+    // point to which gradient while comparing every other byte.
+    const ids=new Map();
+    return Buffer.concat(chunks).toString().replace(/nivram-bond-[0-9a-f]{32}-\d+/g,id=>{
+      if(!ids.has(id))ids.set(id,'gradient-'+ids.size);
+      return ids.get(id);
+    });
+  }
+  const unselected=await artwork();
+  assert.match(unselected,/<svg\b/);
+  for(const theme of ['light','dark']){
+    if(theme==='dark')await page.locator('#theme-toggle').click();
+    await canvas.click({position:{x:12,y:12}});
+    const plain=await canvas.screenshot();
+    await page.keyboard.press('Control+a');
+    const selected=await canvas.screenshot();
+    const coverage=await page.evaluate(async ([before,after])=>{
+      const pixels=async encoded=>{
+        const image=new Image();
+        image.src='data:image/png;base64,'+encoded;await image.decode();
+        const canvas=document.createElement('canvas');
+        canvas.width=image.width;canvas.height=image.height;
+        const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
+        return ctx.getImageData(0,0,image.width,image.height).data;
+      };
+      const a=await pixels(before),b=await pixels(after);
+      let red=0,covered=0,highlight=0;
+      for(let i=0;i<a.length;i+=4){
+        const delta=Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]));
+        if(a[i]===255&&a[i+1]===0&&a[i+2]===0){red++;if(delta>2)covered++;}
+        if(delta>20)highlight++;
+      }
+      return {red,covered,highlight};
+    },[plain.toString('base64'),selected.toString('base64')]);
+    assert(coverage.red>10,theme+' fixture must contain solid oxygen ink');
+    assert.equal(coverage.covered,0,theme+' selection must preserve solid oxygen ink');
+    assert(coverage.highlight>300,theme+' selection must visibly highlight the structure');
+    t.diagnostic(theme+' '+JSON.stringify(coverage));
+    const enclosed=await page.evaluate(()=>{
+      const boxes=[...document.querySelectorAll('#selection rect')].map(n=>n.getBBox());
+      const glyphs=[...document.querySelectorAll('#drawing path[class^="atom-"]')];
+      return glyphs.length>3&&glyphs.every(node=>{
+        const g=node.getBBox();
+        return boxes.some(r=>r.x<g.x&&r.y<g.y&&r.x+r.width>g.x+g.width&&r.y+r.height>g.y+g.height);
+      });
+    });
+    assert(enclosed,theme+' highlight must extend around isotope, hydrogen and charge glyphs');
+    assert.equal(await drawing.innerHTML(),ink);
+    assert.equal(await artwork(),unselected,theme+' selection must stay out of SVG artwork');
+    assert.deepEqual(await snapshot(page),original);
+  }
+});
 function near(actual,expected){
   assert(Math.abs(actual-expected)<0.6,`expected ${expected}, got ${actual}`);
 }

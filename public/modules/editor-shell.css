@@ -21,6 +21,11 @@ body {
   --active-fill: var(--light-accent);
   --focus: #92c9ff;
 }
+/* Composite the selection once behind the drawing. Overlapping atom and
+   bond highlights then have the same tint and never cover the label ink. */
+#canvas #selection { color: var(--focus); fill: currentColor; opacity: .25; }
+#canvas #selection line { stroke: currentColor; stroke-linecap: round; }
+
 .app-header {
   gap: 18px;
   min-height: 52px;

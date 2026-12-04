@@ -285,12 +285,45 @@ function paintSymbolPreview(){
   mark('rect',{x:p.x-26,y:p.y-24,width:52,height:48,rx:4,fill:dark?'#101010':'#ffffff'},symbolLayer);
   const label=mark('text',{x:p.x,y:p.y,'text-anchor':'middle','dominant-baseline':'central','font-size':style.labelSize,'font-family':'Arial, sans-serif',fill:style.color&&colors[s]?colors[s]:dark?'#d6d6d6':'#000000',stroke:dark?'#ededed':'none','stroke-width':dark?1.2:0,'paint-order':'stroke'},symbolLayer);label.textContent=s;
 }
+// The renderer emits one or more outline paths per atom label. Bond paths
+// also carry atom classes, so only use the standalone atom outlines. Their
+// drawing coordinates stay fixed through zoom, pan and theme changes.
+const selectionBounds=new WeakMap();
+function atomLabelBounds(){
+  if(selectionBounds.has(scene))return selectionBounds.get(scene);
+  const boxes=new Map();
+  for(const path of drawing.querySelectorAll('path[class^="atom-"]')){
+    const match=/^atom-(\d+)$/.exec(path.getAttribute('class'));
+    const atom=match&&graph.atoms[Number(match[1])];
+    if(!atom)continue;
+    const {x,y,width,height}=path.getBBox();
+    const box=boxes.get(atom.id);
+    if(!box)boxes.set(atom.id,{left:x,top:y,right:x+width,bottom:y+height});
+    else{
+      box.left=Math.min(box.left,x);box.top=Math.min(box.top,y);
+      box.right=Math.max(box.right,x+width);box.bottom=Math.max(box.bottom,y+height);
+    }
+  }
+  selectionBounds.set(scene,boxes);
+  return boxes;
+}
 function paintSelection(){
   window.dispatchEvent(new CustomEvent('nivram-stereo-selection'));
   overlay.replaceChildren();if(!scene)return;
   const pos=new Map(scene.positions.map(p=>[p.id,p]));
-  for(const b of graph.bonds){if(selectedBonds.has(b.id)){const a=pos.get(b.begin),c=pos.get(b.end);mark('line',{x1:a.x,y1:a.y,x2:c.x,y2:c.y,stroke:'var(--selection-stroke)','stroke-width':8,opacity:.2});}}
-  for(const id of selected){const p=pos.get(id);if(p)mark('circle',{cx:p.x,cy:p.y,r:11,fill:'var(--selection-fill)','fill-opacity':.10,stroke:'var(--selection-stroke)','stroke-width':1.4});}
+  const labels=selected.size?atomLabelBounds():null;
+  for(const b of graph.bonds){
+    if(!selectedBonds.has(b.id))continue;
+    const a=pos.get(b.begin),c=pos.get(b.end);
+    mark('line',{x1:a.x,y1:a.y,x2:c.x,y2:c.y,'stroke-width':style.bondWidth+10});
+  }
+  for(const id of selected){
+    const p=pos.get(id);if(!p)continue;
+    // Keep a marker at the editable center, including unlabeled vertices.
+    mark('circle',{cx:p.x,cy:p.y,r:11});
+    const box=labels.get(id);
+    if(box)mark('rect',{x:box.left-6,y:box.top-6,width:box.right-box.left+12,height:box.bottom-box.top+12,rx:7});
+  }
   const atom=selected.size===1?graph.atoms.find(a=>a.id===[...selected][0]):null;
   const summary=selected.size+' atom'+(selected.size===1?'':'s')+', '+selectedBonds.size+' bond'+(selectedBonds.size===1?'':'s');
   $('atom-info').textContent=atom?`${atom.symbol} · ${atom.id}`:selected.size||selectedBonds.size?summary+' selected.':'Select one atom to edit.';
