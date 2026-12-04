@@ -23,24 +23,28 @@ export function validateFragmentRecord(input){
   if(!record.graph.atoms.length)throw new Error('An empty fragment cannot be inserted.');
   return record;
 }
-export function insertFragment(input,fragment,makeId,{clipboard=false}={}){
+export function insertFragment(input,fragment,makeId,{clipboard=false,target=null}={}){
   const graph=checkedGraph(input),source=checkedGraph(fragment);
   if(!source.atoms.length)throw new Error('An empty fragment cannot be inserted.');
   const used=new Set([...graph.atoms,...graph.bonds].map(a=>a.id));
   const fresh=prefix=>{const id=makeId?.(prefix);if(typeof id!=='string'||!id||id.length>80||used.has(id))throw new Error('New fragment entities require unique identifiers.');used.add(id);return id;};
   const ids=new Map(source.atoms.map(a=>[a.id,fresh('a')]));
-  const {dx,dy}=placement(graph.atoms,source.atoms,clipboard);
+  const {dx,dy}=placement(graph.atoms,source.atoms,clipboard,target);
   const atoms=source.atoms.map(a=>({...a,id:ids.get(a.id),x:a.x+dx,y:a.y+dy}));
   const bonds=source.bonds.map(b=>({...b,id:fresh('b'),begin:ids.get(b.begin),end:ids.get(b.end),...(b.stereoAtoms===undefined?{}:{stereoAtoms:b.stereoAtoms.map(id=>ids.get(id))})}));
   const next=checkedGraph({atoms:[...graph.atoms,...atoms],bonds:[...graph.bonds,...bonds]});
   return {graph:next,createdAtomIds:atoms.map(a=>a.id),createdBondIds:bonds.map(b=>b.id)};
 }
-function placement(existing,incoming,clipboard){
+function placement(existing,incoming,clipboard,target){
   const bounds=atoms=>({
     left:Math.min(...atoms.map(a=>a.x)),right:Math.max(...atoms.map(a=>a.x)),
     bottom:Math.min(...atoms.map(a=>a.y)),top:Math.max(...atoms.map(a=>a.y))
   });
   const from=bounds(incoming);
+  if(clipboard&&target!==null){
+    if(!Number.isFinite(target.x)||!Number.isFinite(target.y))throw new Error('Move the pointer onto the drawing and paste again.');
+    return {dx:target.x-(from.left+from.right)/2,dy:target.y-(from.bottom+from.top)/2};
+  }
   if(!existing.length)return clipboard?{dx:0,dy:0}:{dx:-from.left,dy:-(from.top+from.bottom)/2};
   const to=bounds(existing);
   const centeredY=(to.bottom+to.top-from.bottom-from.top)/2;

@@ -100,7 +100,7 @@ export function copyStructure(graph,{atoms,bonds}){
 }
 
 export function initializeStructureCommands({document:doc,canvas,getSnapshot,getSelection,setSelection,
-  isSelect,isBusy,insert,convertMol,notify}){
+  isSelect,isBusy,getPasteTarget,insert,convertMol,notify}){
   const button=id=>doc.getElementById(id);
   let reading=false,epoch=0;
   const blocked=()=>isBusy()||!!doc.querySelector('dialog[open]');
@@ -143,6 +143,8 @@ export function initializeStructureCommands({document:doc,canvas,getSnapshot,get
     const source=getSnapshot(),ticket=++epoch;
     reading=true;refresh();
     try{
+      // Freeze the drawing position before a clipboard prompt or MOL conversion.
+      const target=getPasteTarget();
       let text;
       if(data)text=data.getData('text/plain');
       else{
@@ -152,7 +154,7 @@ export function initializeStructureCommands({document:doc,canvas,getSnapshot,get
       if(ticket!==epoch)return;
       if(blocked()||getSnapshot().revision!==source.revision||(!data&&doc.activeElement!==canvas))
         throw new Error('The drawing or focus changed. Paste again.');
-      await insert(clipboardInput(text),source);
+      await insert(clipboardInput(text),source,target);
     }catch(error){if(ticket===epoch)notify(error.message,true);}
     finally{if(ticket===epoch){reading=false;refresh();}}
   }

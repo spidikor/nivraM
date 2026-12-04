@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {productionEditor,state as snapshot} from './editor-browser-fixture.mjs';
+import {productionEditor,ready,state as snapshot} from './editor-browser-fixture.mjs';
 
 const project={schema:'nivram/1',graph:{
   atoms:[{id:'c',symbol:'C',x:0,y:0,isotope:13},{id:'o',symbol:'O',x:1.5,y:0,charge:-1},
@@ -28,7 +28,7 @@ async function editor(t){
 }
 
 test('Select all, copy, paste, undo and validation use the real local document and renderer',async t=>{
-  const page=await editor(t),other=await editor(t);
+  const page=await editor(t);
   const empty=await snapshot(page);
   await page.keyboard.press('Control+a');
   assert.deepEqual(await snapshot(page),empty);
@@ -60,12 +60,21 @@ test('Select all, copy, paste, undo and validation use the real local document a
   const twice=await snapshot(page);
   const again=await transfer(page,'copy');
   assert.deepEqual(JSON.parse(again.text).graph.atoms,twice.document.graph.atoms.slice(-3));
+  // A separate editor document can share the same isolated browser lifetime.
+  const other=await page.context().newPage(),errors=[];
+  other.on('pageerror',error=>errors.push(error.message));
+  const origin=new URL(page.url()).origin;
+  await other.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
+  await other.goto(page.url());await ready(other);
+  await other.locator('#canvas').focus();
   assert((await transfer(other,'paste',again.text)).handled);
   await waitForAtoms(other,3);
   const second=(await snapshot(other)).document.graph;
   assert.equal(second.atoms[0].isotope,13);
   assert.equal(second.atoms[1].charge,-1);
   assert.equal(second.bonds[0].end,second.atoms[1].id);
+  await other.close();
+  assert.deepEqual(errors,[]);
   await page.keyboard.press('Control+z');await waitForAtoms(page,6);
   await page.keyboard.press('Control+z');await waitForAtoms(page,3);
   assert.deepEqual((await snapshot(page)).document,original.document);
@@ -106,6 +115,73 @@ test('Select all, copy, paste, undo and validation use the real local document a
   assert.deepEqual((await snapshot(page)).document,twice.document);
 });
 
+async function selectedPoints(page){
+  return page.locator('#selection circle').evaluateAll(nodes=>nodes.map(node=>{
+    const {x,y}=new DOMPoint(node.cx.baseVal.value,node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return {x,y};
+  }));
+}
+function near(actual,expected){
+  assert(Math.abs(actual-expected)<0.6,`expected ${expected}, got ${actual}`);
+}
+function centered(points,x,y){
+  assert(points.length);
+  for(const [axis,expected] of [['x',x],['y',y]]){
+    const values=points.map(p=>p[axis]);
+    near((Math.min(...values)+Math.max(...values))/2,expected);
+  }
+}
+
+test('paste centers at the pointer on an empty or panned and zoomed canvas, including delayed Edit paste',async t=>{
+  const page=await editor(t),canvas=page.locator('#canvas');
+  const box=await canvas.boundingBox();
+  const x=Math.round(box.x+box.width*.37),y=Math.round(box.y+box.height*.35);
+  await page.mouse.move(x,y);
+  await transfer(page,'paste',JSON.stringify(project));
+  await waitForAtoms(page,3);
+  centered(await selectedPoints(page),x,y);
+  await page.mouse.wheel(0,-100);
+  await page.keyboard.down('Alt');await page.mouse.down();
+  await page.mouse.move(x+28,y+16);await page.mouse.up();await page.keyboard.up('Alt');
+  await page.keyboard.press('Control+a');
+  const before=await selectedPoints(page);
+  assert.equal(before.length,3);
+  const px=Math.round(box.x+box.width*.68),py=Math.round(box.y+box.height*.66);
+  await page.mouse.move(px,py);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{
+    readText:()=>new Promise(resolve=>window.finishRead=resolve)
+  }}));
+  await page.locator('.command-menu summary').filter({hasText:'Edit'}).click();
+  await page.locator('#paste-structure-button').click();
+  await page.mouse.move(x,y);
+  await page.evaluate(p=>window.finishRead(JSON.stringify(p)),project);
+  await waitForAtoms(page,6);
+  const pasted=await selectedPoints(page);
+  centered(pasted,px,py);
+  for(const axis of ['x','y'])for(let i=1;i<3;i++)
+    near(pasted[i][axis]-pasted[0][axis],before[i][axis]-before[0][axis]);
+  await page.keyboard.press('Control+z');await waitForAtoms(page,3);
+  await page.keyboard.press('Control+y');await waitForAtoms(page,6);
+  await page.keyboard.press('Control+a');
+  const restored=await selectedPoints(page);
+  assert.equal(restored.length,6);
+  centered(restored.slice(3),px,py);
+  for(let i=0;i<3;i++)for(const axis of ['x','y'])near(restored[i][axis],before[i][axis]);
+  // Repeating at the same point must leave the newest copy draggable.
+  await page.mouse.move(px,py);
+  await transfer(page,'paste',JSON.stringify(project));await waitForAtoms(page,9);
+  const stacked=await selectedPoints(page);
+  centered(stacked,px,py);
+  assert.match(await page.locator('#toast').textContent(),/overlap/i);
+  const prior=(await snapshot(page)).document.graph.atoms;
+  await page.mouse.move(stacked[0].x,stacked[0].y);await page.mouse.down();
+  await page.mouse.move(stacked[0].x+24,stacked[0].y+20);await page.mouse.up();
+  await page.waitForFunction(()=>!document.body.classList.contains('busy'));
+  const moved=(await snapshot(page)).document.graph.atoms;
+  assert.deepEqual(moved.slice(0,6),prior.slice(0,6));
+  for(let i=6;i<9;i++)assert.notEqual(moved[i].x,prior[i].x);
+});
+
 test('Edit actions handle permission denial, delayed clipboard reads and MOL import',async t=>{
   const page=await editor(t);
   const click=id=>page.evaluate(id=>document.getElementById(id).click(),id);
@@ -134,7 +210,11 @@ test('Edit actions handle permission denial, delayed clipboard reads and MOL imp
   assert.match(await page.locator('#toast').textContent(),/one complete/);
   assert.deepEqual(await snapshot(page),initial);
   await page.evaluate(text=>{navigator.clipboard.readText=async()=>text;},mol);
+  const box=await page.locator('#canvas').boundingBox();
+  const x=Math.round(box.x+box.width*.7),y=Math.round(box.y+box.height*.7);
+  await page.mouse.move(x,y);
   await click('paste-structure-button');await waitForAtoms(page,5);
+  centered(await selectedPoints(page),x,y);
   assert.equal((await snapshot(page)).revision,initial.revision+1);
   await page.keyboard.press('Control+z');await waitForAtoms(page,3);
   assert.deepEqual((await snapshot(page)).document,initial.document);

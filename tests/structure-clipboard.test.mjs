@@ -70,7 +70,18 @@ test('rejects untrusted input before insertion',()=>{
     }))])assert.throws(()=>readStructure(text));
 });
 
-test('clipboard placement preserves an empty destination origin and finds room near the coordinate limit',()=>{
+test('pointer placement centers all components together and rejects invalid or out-of-range targets',()=>{
+  let serial=0;
+  const paste=(source,target)=>insertFragment(graph,source,p=>p+(++serial),{clipboard:true,target}).graph.atoms.slice(5);
+  const target={x:-8.25,y:2.75};
+  const placed=paste(graph,target);
+  assert.deepEqual(placed.map(a=>[a.x,a.y]),graph.atoms.map(a=>[a.x-10.75,a.y+1.5]));
+  const [single]=paste({atoms:[graph.atoms[0]],bonds:[]},target);
+  assert.deepEqual({x:single.x,y:single.y},target);
+  for(const invalid of [{x:NaN,y:3},{x:0},{x:9999,y:0}])assert.throws(()=>paste(graph,invalid));
+});
+
+test('without a pointer clipboard placement keeps an empty destination origin and finds room near the coordinate limit',()=>{
   let serial=0;
   const paste=atoms=>insertFragment({atoms,bonds:[]},graph,prefix=>prefix+(++serial),{clipboard:true});
   assert.deepEqual(paste([]).graph.atoms.map(a=>[a.x,a.y]),graph.atoms.map(a=>[a.x,a.y]));

@@ -134,6 +134,8 @@ function install(result,{baseProject=snapshot(),shouldFit=false,resetSelection=f
           autoFit=false;setView({x:saved.x,y:saved.y,width:saved.w,height:saved.h});
         }
       }else if(old&&(!shouldFit||(rememberView&&!changed))){
+        // A positioned paste pins this view, including when redo restores it.
+        if(rememberView&&changed)autoFit=false;
         const t=scene.transform,rx=t.xScale/old.xScale,ry=t.yScale/old.yScale;
         setView({x:t.x0+(view.x-old.x0)*rx,y:t.y0+(view.y-old.y0)*ry,width:view.width*rx,height:view.height*ry});
       }else fit();
@@ -311,7 +313,16 @@ function setElement(symbol){element=symbol;elementPalette?.refresh();setTool('at
 function point(event){const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.clientY;return p.matrixTransform(svg.getScreenCTM().inverse());}
 function world(p){const t=scene?.transform||{x0:400,y0:250,xScale:60,yScale:-60};return {x:(p.x-t.x0)/t.xScale,y:(p.y-t.y0)/t.yScale};}
 function tolerance(){return 14/(svg.getScreenCTM()?.a||1);}
-function nearestAtom(p){let hit=null,dist=tolerance();for(const a of scene?.positions||[]){const d=Math.hypot(p.x-a.x,p.y-a.y);if(d<dist){hit=a.id;dist=d;}}return hit;}
+function nearestAtom(p){
+  let hit=null,dist=tolerance();
+  for(const a of scene?.positions||[]){
+    const d=Math.hypot(p.x-a.x,p.y-a.y);
+    // A second paste in the same spot must still be draggable as a group.
+    const tied=hit!==null&&Math.abs(d-dist)<1e-7;
+    if(tied?selected.has(a.id)&&!selected.has(hit):d<dist){hit=a.id;dist=d;}
+  }
+  return hit;
+}
 function nearestBond(p){
   const pos=new Map((scene?.positions||[]).map(a=>[a.id,a]));let hit=null,best=tolerance()*.6;
   for(const b of graph.bonds){const a=pos.get(b.begin),c=pos.get(b.end);if(!a||!c)continue;const dx=c.x-a.x,dy=c.y-a.y,len=dx*dx+dy*dy;
@@ -335,6 +346,24 @@ async function deleteSelection(){if(!selected.size&&!selectedBonds.size)return;a
 async function placeRing(p,atomId,bondId){return editCommand(()=>ringCandidate(graph,{position:p,atomId,bondId,type:$('ring-type').value,makeId:uid}));}
 function rectangleAtoms(p,start){return (scene?.positions||[]).filter(a=>a.x>=Math.min(p.x,start.x)&&a.x<=Math.max(p.x,start.x)&&a.y>=Math.min(p.y,start.y)&&a.y<=Math.max(p.y,start.y)).map(a=>a.id);}
 function cancelDrag(){clearValenceFeedback();drag=null;gesture.replaceChildren();}
+// Keep the last canvas position when the pointer leaves for Edit > Paste.
+// Resolve it against the current view so stationary pointers survive zoom/pan.
+let pastePointer=null;
+function insideCanvas({clientX,clientY}){
+  const r=svg.getBoundingClientRect();
+  return clientX>=r.left&&clientX<r.right&&clientY>=r.top&&clientY<r.bottom;
+}
+function rememberPointer(event){
+  if(event.isPrimary===false)return;
+  // Only captured pointers can move outside the canvas while still targeting it.
+  if(event.pointerId!==undefined&&svg.hasPointerCapture(event.pointerId)&&!insideCanvas(event))return;
+  pastePointer={clientX:event.clientX,clientY:event.clientY};
+}
+for(const type of ['pointerenter','pointerdown','pointermove','pointerup','wheel'])
+  svg.addEventListener(type,rememberPointer,{passive:true});
+function getPasteTarget(){
+  return pastePointer&&insideCanvas(pastePointer)?world(point(pastePointer)):null;
+}
 svg.addEventListener('pointerdown',async event=>{
   elementEntry?.close();clearValenceFeedback();
   if(busy||event.button===2)return;keyboardEditor?.cancel('Pointer editing cancelled the unfinished bond.');svg.focus();const p=point(event),w=world(p),aid=nearestAtom(p),bid=aid?null:nearestBond(p);
@@ -561,19 +590,22 @@ window.nivramDocument=Object.freeze({
     finally{signal?.removeEventListener('abort',abort);job.finish();}
   }
 });
-async function insertReusableFragment(fragment,source,{selectCopy=false}={}){
+async function insertReusableFragment(fragment,source,{selectCopy=false,target=null}={}){
   if(busy)return false;
   if(source.revision!==documentStore.getSnapshot().revision)throw new Error('The drawing changed. Choose the fragment again.');
-  const candidate=insertFragment(source.document.graph,fragment,uid,{clipboard:selectCopy});
+  const candidate=insertFragment(source.document.graph,fragment,uid,{clipboard:selectCopy,target});
   const baseProject=validateProject({...source.document,graph:candidate.graph});
   const accepted=await runDocumentOperation('render',{graph:candidate.graph,style:baseProject.style},{baseProject,
-    shouldFit:true,resetSelection:true,rememberView:selectCopy,label:'Checking disconnected fragment copy…',
+    shouldFit:target===null,resetSelection:true,rememberView:selectCopy,label:'Checking disconnected fragment copy…',
     verifyResult:result=>assertFragmentRender(candidate.graph,result,baseProject.style)});
   if(accepted&&selectCopy&&documentStore.getSnapshot().revision===source.revision+1){
     setTool('select');
     setSelection(candidate.createdAtomIds,candidate.createdBondIds);
     svg.focus();
-    notify('Pasted a new fragment. Undo removes this copy.');
+    const original=scene.positions.filter(a=>!selected.has(a.id)),radius=tolerance();
+    const overlaps=target&&scene.positions.some(a=>selected.has(a.id)&&
+      original.some(b=>Math.hypot(a.x-b.x,a.y-b.y)<radius));
+    notify(overlaps?'Pasted atoms overlap. Drag the selected copy to move it, or undo.':'Pasted a new fragment. Undo removes this copy.');
   }
   return accepted;
 }
@@ -597,15 +629,15 @@ async function convertClipboardMol(source,{graph:outgoing,mol}){
     if(activeJob===task){activeJob=null;setBusy(false);}
   }
 }
-async function pasteStructure(fragment,source){
+async function pasteStructure(fragment,source,target){
   const incoming=fragment.graph??await convertClipboardMol(source,fragment);
-  return insertReusableFragment(incoming,source,{selectCopy:true});
+  return insertReusableFragment(incoming,source,{selectCopy:true,target});
 }
 structureCommands=initializeStructureCommands({document,canvas:svg,getSnapshot:documentStore.getSnapshot,
   getSelection:()=>({atoms:[...selected],bonds:[...selectedBonds]}),
   setSelection:(atoms,bonds)=>{setTool('select');setSelection(atoms,bonds);},
   isSelect:()=>tool==='select'&&!drag&&!elementPalette?.isOpen(),isBusy:()=>busy,
-  insert:pasteStructure,convertMol:(graph,source)=>convertClipboardMol(source,{graph}),notify});
+  getPasteTarget,insert:pasteStructure,convertMol:(graph,source)=>convertClipboardMol(source,{graph}),notify});
 window.addEventListener('pywebviewready',()=>void fragmentShelf.reload());
 window.addEventListener('nivram-close-review',()=>fragmentShelf.beginClose());
 window.addEventListener('nivram-close-review-ended',()=>fragmentShelf.endClose());

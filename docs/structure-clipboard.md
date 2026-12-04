@@ -6,10 +6,17 @@ them. A bond-only selection copies the endpoints of those bonds. An empty
 selection copies nothing. The Edit menu also provides Select all, Copy and Paste.
 
 Ctrl+V inserts a selected, editable fragment. Each paste gets fresh identifiers
-and a single undo step. An empty destination keeps the source coordinates.
-Otherwise the editor translates the fragment beside the drawing, trying other
-sides if the right side exceeds the coordinate limit. If the local chemistry
-engine rejects or changes the proposed graph, the insertion fails before commit.
+and a single undo step. Point at the desired center before pasting. The editor
+centers the combined bounds of all copied atom positions there, keeping the
+spacing, zoom and pan. Edit → Paste uses the last pointer position on the canvas.
+Moving the pointer during a clipboard prompt does not change the destination.
+Repeated pastes at the same point overlap. Drag a selected atom to move the
+new copy, or undo. Use Fit if part of a copy extends beyond the visible area.
+
+Without a known canvas position, an empty drawing keeps the source coordinates.
+Otherwise the editor places the copy beside the drawing and fits the view.
+If the local chemistry engine rejects or changes the proposed graph, the
+insertion fails before commit.
 Text fields keep their usual shortcuts. Pasting an image uses PNG review.
 
 ## Clipboard contract
