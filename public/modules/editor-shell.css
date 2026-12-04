@@ -21,10 +21,17 @@ body {
   --active-fill: var(--light-accent);
   --focus: #92c9ff;
 }
-/* Composite the selection once behind the drawing. Overlapping atom and
-   bond highlights then have the same tint and never cover the label ink. */
-#canvas #selection { color: var(--focus); fill: currentColor; opacity: .25; }
-#canvas #selection line { stroke: currentColor; stroke-linecap: round; }
+/* Keep the selection behind the ink. Only the connecting highlight softens. */
+#canvas { --selection-blue: #2085f5; }
+:root[data-theme="dark"] #canvas { --selection-blue: #449eff; }
+#selection-halo stop { stop-color: var(--selection-blue); }
+#selection circle { stroke: none; }
+#selection line {
+  stroke: var(--selection-blue);
+  stroke-linecap: round;
+  opacity: .28;
+  filter: blur(2px);
+}
 
 .app-header {
   gap: 18px;

@@ -122,7 +122,7 @@ async function selectedPoints(page){
   }));
 }
 
-test('selection highlights complete atom labels behind the ink in both themes',async t=>{
+test('round blue selection fades behind atom ink and stays out of artwork in both themes',async t=>{
   const page=await editor(t);
   assert(await page.evaluate(p=>window.nivramDocument.openProject(p),project));
   const canvas=page.locator('#canvas'),drawing=page.locator('#drawing');
@@ -155,30 +155,40 @@ test('selection highlights complete atom labels behind the ink in both themes',a
         const canvas=document.createElement('canvas');
         canvas.width=image.width;canvas.height=image.height;
         const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
-        return ctx.getImageData(0,0,image.width,image.height).data;
+        return ctx.getImageData(0,0,image.width,image.height);
       };
-      const a=await pixels(before),b=await pixels(after);
+      const plain=await pixels(before),a=plain.data,b=(await pixels(after)).data;
       let red=0,covered=0,highlight=0;
       for(let i=0;i<a.length;i+=4){
         const delta=Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]));
         if(a[i]===255&&a[i+1]===0&&a[i+2]===0){red++;if(delta>2)covered++;}
         if(delta>20)highlight++;
       }
-      return {red,covered,highlight};
+      // Sample the isolated sodium halo at increasing radii. Use the upper
+      // quartile around each circle so opaque glyphs do not hide the fade.
+      const canvas=document.querySelector('#canvas').getBoundingClientRect();
+      const atom=document.querySelector('#selection circle:last-of-type').getBoundingClientRect();
+      const fade=[.3,.55,.78,.99,1.08].map(radius=>{
+        const blues=[];
+        for(let step=0;step<72;step++){
+          const angle=step*Math.PI/36;
+          const x=atom.left-canvas.left+atom.width*(1+radius*Math.cos(angle))/2;
+          const y=atom.top-canvas.top+atom.height*(1+radius*Math.sin(angle))/2;
+          const i=4*(Math.floor(y*plain.height/canvas.height)*plain.width+Math.floor(x*plain.width/canvas.width));
+          blues.push((b[i+2]-b[i])-(a[i+2]-a[i]));
+        }
+        return blues.sort((x,y)=>x-y)[54];
+      });
+      return {red,covered,highlight,fade};
     },[plain.toString('base64'),selected.toString('base64')]);
     assert(coverage.red>10,theme+' fixture must contain solid oxygen ink');
     assert.equal(coverage.covered,0,theme+' selection must preserve solid oxygen ink');
     assert(coverage.highlight>300,theme+' selection must visibly highlight the structure');
     t.diagnostic(theme+' '+JSON.stringify(coverage));
-    const enclosed=await page.evaluate(()=>{
-      const boxes=[...document.querySelectorAll('#selection rect')].map(n=>n.getBBox());
-      const glyphs=[...document.querySelectorAll('#drawing path[class^="atom-"]')];
-      return glyphs.length>3&&glyphs.every(node=>{
-        const g=node.getBBox();
-        return boxes.some(r=>r.x<g.x&&r.y<g.y&&r.x+r.width>g.x+g.width&&r.y+r.height>g.y+g.height);
-      });
-    });
-    assert(enclosed,theme+' highlight must extend around isotope, hydrogen and charge glyphs');
+    assert.equal(await page.locator('#selection rect').count(),0);
+    const [inner,middle,outer,rim,outside]=coverage.fade;
+    assert(inner>35&&inner>middle&&middle>outer&&outer>rim,theme+' blue must fade outward');
+    assert(rim<=4&&outside===0,theme+' halo must vanish without an outline');
     assert.equal(await drawing.innerHTML(),ink);
     assert.equal(await artwork(),unselected,theme+' selection must stay out of SVG artwork');
     assert.deepEqual(await snapshot(page),original);
