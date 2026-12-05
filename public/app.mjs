@@ -13,7 +13,7 @@ import {createDocumentStore,validateProject,prepareRender,cloneData,DEFAULT_EXPO
 import {createJobController} from './modules/jobs.mjs';
 import {prepareCleanupPreview} from './modules/cleanup.mjs';
 import {stereoEditNotice} from './modules/bond-edit.mjs';
-import {mountDrawingTools,placementDigit} from './modules/drawing-tools.mjs';
+import {mountDrawingTools,placementDigit,pickAtom} from './modules/drawing-tools.mjs';
 import {createPreview,drawGhost} from './modules/placement-preview.mjs';
 import {editAtom,createBond,extendAtom,editBond,placeRing as ringCandidate,deleteEntities,translateAtoms} from './modules/edit-commands.mjs';
 import {initializeKeyboardEditor} from './modules/keyboard-edit.mjs';
@@ -325,14 +325,7 @@ function point(event){const p=svg.createSVGPoint();p.x=event.clientX;p.y=event.c
 function world(p){const t=scene?.transform||{x0:400,y0:250,xScale:60,yScale:-60};return {x:(p.x-t.x0)/t.xScale,y:(p.y-t.y0)/t.yScale};}
 function tolerance(){return 14/(svg.getScreenCTM()?.a||1);}
 function nearestAtom(p){
-  let hit=null,dist=tolerance();
-  for(const a of scene?.positions||[]){
-    const d=Math.hypot(p.x-a.x,p.y-a.y);
-    // A second paste in the same spot must still be draggable as a group.
-    const tied=hit!==null&&Math.abs(d-dist)<1e-7;
-    if(tied?selected.has(a.id)&&!selected.has(hit):d<dist){hit=a.id;dist=d;}
-  }
-  return hit;
+  return pickAtom(scene?.positions||[],p,selected,svg.getScreenCTM()?.a||1);
 }
 function nearestBond(p){
   const pos=new Map((scene?.positions||[]).map(a=>[a.id,a]));let hit=null,best=tolerance()*.6;

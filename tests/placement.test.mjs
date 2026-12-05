@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {extendAtom,placeRing} from '../public/modules/edit-commands.mjs';
 import {atAtom} from '../public/modules/placement.mjs';
-import {placementDigit} from '../public/modules/drawing-tools.mjs';
+import {placementDigit,pickAtom} from '../public/modules/drawing-tools.mjs';
 
 const rad=d=>d*Math.PI/180;
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
@@ -112,4 +112,18 @@ test('zero-length anchors reject without moving the source and isolated extensio
   assert.deepEqual(g,before);
   const axis=fan(47);axis.atoms.push({id:'alone',x:10,y:10});
   ray(...atAtom(axis,'alone'),77);
+});
+
+test('stacked paste picks the selected copy across SVG roundoff without extending the hit radius',()=>{
+  for(const scale of [0.25,1,1.25,8]){
+    const a={id:'old',x:0,y:0},b={id:'paste',x:0.000006/scale,y:0};
+    const pick=(atoms,x,ids=['paste'])=>pickAtom(atoms,{x:x/scale,y:0},new Set(ids),scale);
+    for(const atoms of [[a,b],[b,a]]){
+      assert.equal(pick(atoms,-0.75),'paste');
+      assert.equal(pick(atoms,-0.75,[]),'old');
+      assert.equal(pick(atoms,-13.999999),'old');
+      assert.equal(pick(atoms,-14),null);
+    }
+    assert.equal(pick([a,{...b,x:0.02/scale}],0),'old');
+  }
 });

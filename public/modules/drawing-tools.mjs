@@ -12,6 +12,20 @@ export function placementDigit(event,overBondToolAtom){
   return overBondToolAtom&&shiftKey&&/^Digit[123]$/.test(code)?code.slice(-1):null;
 }
 
+export function pickAtom(positions,point,selected,scale){
+  // SVG view transforms can separate repeated pastes by a few millionths
+  // of a CSS pixel. Prefer the selected copy only for visually tied hits.
+  let nearest=null,chosen=null,best=14,chosenDistance=14;
+  for(const atom of positions){
+    const distance=Math.hypot(point.x-atom.x,point.y-atom.y)*scale;
+    if(distance<best){nearest=atom.id;best=distance;}
+    if(distance<chosenDistance&&selected.has(atom.id)){
+      chosen=atom.id;chosenDistance=distance;
+    }
+  }
+  return chosen!==null&&chosenDistance-best<=0.001?chosen:nearest;
+}
+
 function icon(doc,tool,value){
   const ns='http://www.w3.org/2000/svg';
   const svg=doc.createElementNS(ns,'svg');
