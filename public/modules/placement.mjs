@@ -108,7 +108,7 @@ export function atAtom(graph,id,{n=0,mirror=false}={}){
     }
     const axis=ctx.edges.find(([p,q])=>distance(p,q)>EPS);
     const reference=axis?angle(...axis):0;
-    return chooseSide(ctx,[centered(reference+Math.PI/6),centered(reference-Math.PI/6)],1,mirror);
+    return chooseSide(ctx,[centered(reference-Math.PI/6),centered(reference+Math.PI/6)],1,mirror);
   }
   if(directions.length===1&&n){
     const continuation=origin+Math.PI;

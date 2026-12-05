@@ -47,7 +47,7 @@ test('uneven gaps, seam, duplicate directions and existing orders use actual ray
     ray(...atAtom(tie,'a',{mirror:true}),rot+90);
   }
   ray(...atAtom(fan(23),'a'),203);
-  ray(...atAtom(fan(),'a'),30);
+  ray(...atAtom(fan(),'a'),-30);
 });
 test('first ring edge is 60 degrees clockwise from continuation and Shift mirrors the entire outline',()=>{
   for(const rot of [0,37,235])for(const n of [5,6])for(const mirror of [false,true]){
@@ -111,7 +111,11 @@ test('zero-length anchors reject without moving the source and isolated extensio
   assert.throws(()=>placeRing(g,{bondId:g.bonds[0].id,type:'6',makeId:ids()}),/zero-length/);
   assert.deepEqual(g,before);
   const axis=fan(47);axis.atoms.push({id:'alone',x:10,y:10});
-  ray(...atAtom(axis,'alone'),77);
+  ray(...atAtom(axis,'alone'),17);
+  ray(...atAtom(axis,'alone',{mirror:true}),77);
+  const single={atoms:[axis.atoms.at(-1)],bonds:[]};
+  ray(...atAtom(single,'alone'),-30);
+  ray(...atAtom(single,'alone',{mirror:true}),30);
 });
 
 test('stacked paste picks the selected copy across SVG roundoff without extending the hit radius',()=>{
