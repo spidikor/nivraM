@@ -142,7 +142,6 @@ test('stationary Shift mirrors a pentagon and fused side, ghost stays outside hi
 test('preview requests are bounded, stale replies cannot paint, and SVG export ignores ghosts',{timeout:150000},async t=>{
   const page=await productionEditor(t,{viewport:{width:874,height:598},deviceScaleFactor:1.25});
   await open(page,pentagon());
-  const [a,b]=(await layout(page)).atoms.map(p=>p.xy);
   const source=await state(page);
   async function artwork(){
     const pending=page.waitForEvent('download');
@@ -157,6 +156,7 @@ test('preview requests are bounded, stale replies cannot paint, and SVG export i
   }
   const plain=await artwork();
   await page.click(tool('bond'));
+  const [a,b]=(await layout(page)).atoms.map(p=>p.xy);
   let requests=0,release,started;
   const gate=new Promise(r=>{release=r;}),first=new Promise(r=>{started=r;});
   await page.route('**/api/render',async route=>{
@@ -174,14 +174,15 @@ test('preview requests are bounded, stale replies cannot paint, and SVG export i
     const p=new DOMPoint(+g.dataset.x1,+g.dataset.y1).matrixTransform(document.querySelector('#canvas').getScreenCTM());
     return [p.x,p.y];
   });
-  match(start,b,.5);
+  const current=await layout(page);
+  match(start,current.atoms[1].xy,.5);
   assert.deepEqual(await state(page),source);
   assert.equal(await artwork(),plain);
   await page.mouse.move(...a);await count(page,1);
   await page.keyboard.press('Escape');await count(page,0);
   assert.deepEqual(await state(page),source);
   await choose(page,'ring','5-membered');
-  await page.mouse.move(...a);await count(page,5);
+  await page.mouse.move(...(await layout(page)).atoms[0].xy);await count(page,5);
   await page.mouse.down();await page.keyboard.press('Escape');await page.mouse.up();
   assert.deepEqual(await state(page),source,'cancelled ring must not commit');
 });

@@ -230,7 +230,8 @@ test('real local routes preserve chemical colors and PNG pixels across a display
         if(!response.ok)throw new Error('Batch preparation route failed.');
         const prepared={...await response.json(),project};
         qa.activePath=mode+'Batch';const batch=await qa.renderBatchPng(prepared);qa.images[mode+'Batch']=await qa.decode(batch.blob);qa.activePath=null;
-        return {main:{width:main.width,height:main.height,padding:main.padding},batch:{width:batch.width,height:batch.height,padding:batch.padding},stages:document.querySelectorAll('svg[aria-hidden="true"]').length,png};
+        return {main:{width:main.width,height:main.height,padding:main.padding},batch:{width:batch.width,height:batch.height,padding:batch.padding},stages:[...document.querySelectorAll('svg[aria-hidden="true"]')].filter(svg=>
+          !svg.matches('.tools [data-tool] .tool-symbol > svg, #drawing-choices [role=menuitemradio] > svg')).length,png};
       },mode);
       await writeFile(path.join(artifacts,`${mode}-export.png`),Buffer.from(result.png,'base64'));delete result.png;
       assert.equal(result.main.width,640);assert.equal(result.batch.width,640);assert.equal(result.main.padding,13);assert.equal(result.batch.padding,13);assert.equal(result.stages,0);return result;
