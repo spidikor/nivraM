@@ -9,7 +9,7 @@ import {valenceFeedback,paintValenceFeedback} from '../public/modules/valence-fe
 // This tests asynchronous control flow, not browser rendering or real DOM.
 const source=readFileSync(new URL('../public/app.mjs',import.meta.url),'utf8');
 const clearWarning=source.slice(source.indexOf('function clearValenceFeedback(){'),source.indexOf("$('keyboard-editor').addEventListener('click',clearValenceFeedback"));
-const cancelDrag=source.slice(source.indexOf('function cancelDrag(){'),source.indexOf("svg.addEventListener('pointerdown'"));
+const cancelDrag=source.slice(source.indexOf('function cancelDrag(){'),source.indexOf('}',source.indexOf('function cancelDrag(){'))+1);
 const operation=source.slice(source.indexOf('async function runDocumentOperation('),source.indexOf('async function change('));
 const before={atoms:[{id:'c',symbol:'C',x:0,y:0},{id:'a',symbol:'C',x:1.5,y:0}],bonds:[{id:'b',begin:'c',end:'a',order:1}]};
 const after=structuredClone(before);after.bonds[0].order=3;

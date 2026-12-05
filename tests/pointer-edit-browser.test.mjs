@@ -67,7 +67,7 @@ test('pointer no-op bond editing and whole-fragment movement preserve stereo, is
   assert.ok(graph.atoms.some(a=>a.isotope===13));assert.ok(graph.atoms.some(a=>a.charge===-1));
   assert.ok(graph.atoms.some(a=>a.chiralTag));assert.ok(graph.bonds.some(b=>b.stereo));
   const edge=graph.bonds.find(b=>b.order===2&&b.stereo),a=await atomPoint(page,edge.begin),b=await atomPoint(page,edge.end);
-  await choose(page,'bond-type','2');await tool(page,'bond');
+  await page.locator('[data-tool=bond]').press('ArrowDown');await page.getByRole('menuitemradio',{name:'Double'}).click();await tool(page,'bond');
   await page.mouse.click((a.x+b.x)/2,(a.y+b.y)/2);await ready(page);
   assert.deepEqual(await state(page),before,'Applying the existing bond kind must not clear E/Z or add history.');
   await press(page,'keyboard-select-all');await tool(page,'select');

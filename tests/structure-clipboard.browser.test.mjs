@@ -168,16 +168,24 @@ test('round blue selection fades behind atom ink and stays out of artwork in bot
       // quartile around each circle so opaque glyphs do not hide the fade.
       const canvas=document.querySelector('#canvas').getBoundingClientRect();
       const atom=document.querySelector('#selection circle:last-of-type').getBoundingClientRect();
-      const fade=[.3,.55,.78,.99,1.08].map(radius=>{
+      const histogram=new Map();
+      for(let i=0;i<a.length;i+=64){
+        const rgb=a[i]*65536+a[i+1]*256+a[i+2];
+        histogram.set(rgb,(histogram.get(rgb)||0)+1);
+      }
+      const background=[...histogram].sort((x,y)=>y[1]-x[1])[0][0];
+      const fade=[.3,.55,.78,.93,1.08].map(radius=>{
         const blues=[];
         for(let step=0;step<72;step++){
           const angle=step*Math.PI/36;
           const x=atom.left-canvas.left+atom.width*(1+radius*Math.cos(angle))/2;
           const y=atom.top-canvas.top+atom.height*(1+radius*Math.sin(angle))/2;
           const i=4*(Math.floor(y*plain.height/canvas.height)*plain.width+Math.floor(x*plain.width/canvas.width));
-          blues.push((b[i+2]-b[i])-(a[i+2]-a[i]));
+          // Compare only bare canvas. Antialiased glyph edges dilute the tint.
+          if(a[i]*65536+a[i+1]*256+a[i+2]===background)
+            blues.push((b[i+2]-b[i])-(a[i+2]-a[i]));
         }
-        return blues.sort((x,y)=>x-y)[54];
+        return blues.sort((x,y)=>x-y)[Math.floor(blues.length*.75)];
       });
       return {red,covered,highlight,fade};
     },[plain.toString('base64'),selected.toString('base64')]);
@@ -187,8 +195,8 @@ test('round blue selection fades behind atom ink and stays out of artwork in bot
     t.diagnostic(theme+' '+JSON.stringify(coverage));
     assert.equal(await page.locator('#selection rect').count(),0);
     const [inner,middle,outer,rim,outside]=coverage.fade;
-    assert(inner>35&&inner>middle&&middle>outer&&outer>rim,theme+' blue must fade outward');
-    assert(rim<=4&&outside===0,theme+' halo must vanish without an outline');
+    assert(inner>35&&Math.max(inner,middle,outer)-Math.min(inner,middle,outer)<=3,theme+' blue must stay uniform through the interior');
+    assert(rim>0&&rim<outer&&outside===0,theme+' only the rim fades, without an outline');
     assert.equal(await drawing.innerHTML(),ink);
     assert.equal(await artwork(),unselected,theme+' selection must stay out of SVG artwork');
     assert.deepEqual(await snapshot(page),original);

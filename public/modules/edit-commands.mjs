@@ -3,6 +3,7 @@
  * These helpers never commit, select entities, or mutate the input graph.
  */
 import {cloneData} from './document.mjs';
+import {atAtom,onEdge,isolatedRing} from './placement.mjs';
 import {setBondKind} from './bond-edit.mjs';
 
 const BOND_KINDS=new Set(['1','2','3','wedge','dash']);
@@ -93,50 +94,32 @@ export function createBond(input,{startAtomId=null,startPosition,endAtomId=null,
   return result(input,graph,{atomId:second,bondId,createdAtomIds,createdBondIds:[bondId]});
 }
 
+export function extendAtom(input,{atomId,kind='1',mirror=false,makeId}={}){
+  const [,endPosition]=atAtom(input,atomId,{mirror});
+  // The solved ray is already exact. Never apply manual drag snapping here.
+  return createBond(input,{startAtomId:atomId,endPosition,kind,freeAngle:true,makeId});
+}
+
 export function editBond(input,{bondId,kind:value='1'}={}){
   const graph=candidate(input);setBondKind(graph,bondId,value);
   return result(input,graph,{bondId});
 }
 
-export function placeRing(input,{position:point,atomId=null,bondId=null,type='benzene',makeId}={}){
+export function placeRing(input,{position:point,atomId=null,bondId=null,type='benzene',mirror=false,makeId}={}){
   const graph=candidate(input);
   if(!RING_TYPES.has(type))throw new Error('Unsupported ring type.');
   const n=type==='benzene'?6:Number(type),aromatic=type==='benzene';
   const anchor=atomId!==null?atomById(graph,atomId):null;
   const existingBond=bondId!==null&&!anchor?bondById(graph,bondId):null;
-  const p=anchor?null:position(point,'Ring position');
-  if(existingBond&&existingBond.order>2)throw new Error('Fuse rings to a single or double bond.');
-  const make=identityFactory(graph,makeId),vertices=[],createdAtomIds=[],createdBondIds=[];
-  const add=point=>{const a=atomRecord(point,'C',make('a'));graph.atoms.push(a);createdAtomIds.push(a.id);return a;};
-  if(existingBond){
-    const a=atomById(graph,existingBond.begin),b=atomById(graph,existingBond.end);
-    vertices.push(a,b);
-    let dx=b.x-a.x,dy=b.y-a.y;
-    const cross=dx*(p.y-a.y)-dy*(p.x-a.x),turn=(cross>=0?1:-1)*2*Math.PI/n;
-    let last=b;
-    for(let i=2;i<n;i++){
-      const nx=dx*Math.cos(turn)-dy*Math.sin(turn),ny=dx*Math.sin(turn)+dy*Math.cos(turn);
-      dx=nx;dy=ny;last=add({x:last.x+dx,y:last.y+dy});vertices.push(last);
-    }
-  }else{
-    const radius=1.5/(2*Math.sin(Math.PI/n));
-    // Six-membered rings have top/bottom vertices. Five-membered rings reflect
-    // their previous default in x. Bond-fused placement above is unchanged.
-    const offsets=Array.from({length:n},(_,i)=>{
-      const angle=(n===6?7*Math.PI/6:Math.PI)+i*2*Math.PI/n;
-      return {x:(n===5?-1:1)*radius*Math.cos(angle),y:radius*Math.sin(angle)};
-    });
-    let start=0;
-    if(anchor&&(n===5||n===6)){
-      for(let i=1;i<n;i++)if(offsets[i].x<offsets[start].x-1e-10||
-        (Math.abs(offsets[i].x-offsets[start].x)<=1e-10&&offsets[i].y<offsets[start].y))start=i;
-    }
-    const center=anchor?(n===5||n===6?{x:anchor.x-offsets[start].x,y:anchor.y-offsets[start].y}:{x:anchor.x+radius,y:anchor.y}):p;
-    for(let i=0;i<n;i++){
-      const offset=offsets[(start+i)%n];
-      vertices.push(i===0&&anchor?anchor:add({x:center.x+offset.x,y:center.y+offset.y}));
-    }
-  }
+  const points=anchor?atAtom(graph,atomId,{n,mirror}):
+    existingBond?onEdge(graph,existingBond,n,{mirror,sidePoint:point&&position(point)}):
+    isolatedRing(n,position(point,'Ring position'));
+  const make=identityFactory(graph,makeId),createdAtomIds=[],createdBondIds=[];
+  const vertices=points.map((p,i)=>{
+    if(i<(existingBond?2:anchor?1:0))return p;
+    const atom=atomRecord(p,'C',make('a'));
+    graph.atoms.push(atom);createdAtomIds.push(atom.id);return atom;
+  });
   for(let i=0;i<n;i++){
     if(existingBond&&i===0)continue;
     const order=aromatic?((i+(existingBond?.order===2?1:0))%2===0?1:2):1;

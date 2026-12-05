@@ -77,21 +77,18 @@
   <section class="editor-area" aria-label="Molecule drawing">
     <div class="atom-toolbar" aria-label="Drawing options">
       <div id="elements" role="group" aria-label="Elements"></div>
-    <div class="tool-options"><label for="bond-type">Bond</label><select id="bond-type"><option value="1">Single</option><option value="2">Double</option><option value="3">Triple</option><option value="wedge">Solid wedge</option><option value="dash">Hashed wedge</option></select>
-    <label for="ring-type">Ring</label><select id="ring-type"><option value="benzene">Benzene</option><option value="6">6-membered</option><option value="5">5-membered</option><option value="3">3-membered</option><option value="4">4-membered</option><option value="7">7-membered</option><option value="8">8-membered</option></select></div>
     </div>
     <div class="canvas-wrap" id="canvas-wrap">
       <svg id="canvas" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" role="img" aria-label="Editable molecular drawing; keyboard construction is available in the Keyboard drawing panel" tabindex="0">
         <defs>
           <radialGradient id="selection-halo">
-            <stop offset="0" stop-opacity=".58"/>
-            <stop offset=".28" stop-opacity=".49"/>
-            <stop offset=".55" stop-opacity=".29"/>
-            <stop offset=".78" stop-opacity=".09"/>
+            <stop offset="0" stop-opacity="1"/>
+            <stop offset=".85" stop-opacity="1"/>
+            <stop offset=".93" stop-opacity=".7"/>
             <stop offset="1" stop-opacity="0"/>
           </radialGradient>
         </defs>
-        <g id="selection" aria-hidden="true" pointer-events="none"></g><g id="drawing"></g><g id="keyboard-target-overlay" aria-hidden="true" pointer-events="none"></g><g id="gesture"></g><g id="valence-warning" aria-hidden="true" pointer-events="none"></g></svg>
+        <g id="selection" aria-hidden="true" pointer-events="none"></g><g id="placement-preview" aria-hidden="true" pointer-events="none"></g><g id="drawing"></g><g id="keyboard-target-overlay" aria-hidden="true" pointer-events="none"></g><g id="gesture"></g><g id="valence-warning" aria-hidden="true" pointer-events="none"></g></svg>
       <div id="empty-state"><h1>Draw a molecule</h1><p>Choose a drawing tool or import SMILES or MOL text.</p><button id="empty-import">Paste a structure</button></div>
 
     </div>

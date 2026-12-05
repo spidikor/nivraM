@@ -21,17 +21,61 @@ body {
   --active-fill: var(--light-accent);
   --focus: #92c9ff;
 }
-/* Keep the selection behind the ink. Only the connecting highlight softens. */
-#canvas { --selection-blue: #2085f5; }
-:root[data-theme="dark"] #canvas { --selection-blue: #449eff; }
+/* Composite the entire selection once so overlapping centers keep one tint. */
+#canvas { --selection-blue: #78bbff; }
+#selection { opacity: .55; }
+:root[data-theme="dark"] #selection { opacity: .45; }
 #selection-halo stop { stop-color: var(--selection-blue); }
 #selection circle { stroke: none; }
 #selection line {
   stroke: var(--selection-blue);
   stroke-linecap: round;
-  opacity: .28;
+  opacity: .55;
   filter: blur(2px);
 }
+#placement-preview {
+  color: #737373;
+  stroke: currentColor;
+  fill: none;
+  opacity: .78;
+  pointer-events: none;
+}
+:root[data-theme="dark"] #placement-preview { color: #b6b6b6; }
+.tools [aria-haspopup="menu"] { touch-action: none; user-select: none; position: relative; }
+.tools [aria-haspopup="menu"]::after {
+  content: "";
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  border: 3px solid transparent;
+  border-right-color: currentColor;
+  border-bottom-color: currentColor;
+}
+#drawing-choices {
+  position: fixed;
+  z-index: 100;
+  padding: 4px;
+  max-height: calc(100dvh - 8px);
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px #0002;
+}
+#drawing-choices button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+}
+#drawing-choices button:hover { background: var(--chrome); }
+#drawing-choices button[aria-checked="true"] { background: var(--active-fill); color: var(--active-ink); }
+#drawing-choices button[aria-checked="true"]::after { content: "✓"; margin-left: auto; }
+#drawing-choices button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 .app-header {
   gap: 18px;
@@ -47,7 +91,7 @@ body {
   min-height: 0;
   gap: 4px;
 }
-.header-actions, .view-switch, .footer-actions, .structure-actions, .tool-options {
+.header-actions, .view-switch, .footer-actions, .structure-actions {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -159,9 +203,6 @@ body {
 }
 #canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
 .editor-area .atom-toolbar { min-height: 44px; padding: 6px 12px; gap: 6px 12px; }
-.atom-toolbar .tool-options { margin: 0 0 0 auto; padding: 0; border: 0; flex-wrap: wrap; }
-.tool-options label { margin: 0; color: var(--quiet-ink); }
-.tool-options select { width: auto; max-width: 128px; padding: 4px 6px; min-height: 32px; }
 .editor-area .canvas-wrap { min-height: 120px; }
 .editor-area .canvas-bottom {
   position: static;
@@ -239,7 +280,6 @@ body {
   }
   .workspace .inspector { grid-column: 1/-1; border: 0; border-top: 1px solid var(--border); }
   .header-actions { margin-left: 0; }
-  .atom-toolbar .tool-options { margin-left: 0; }
   .editor-area .atom-toolbar { padding: 5px 8px; }
 }
 @media (max-width: 520px) {
@@ -248,6 +288,5 @@ body {
   .history-actions { border: 0; padding: 0; }
   .editor-area .canvas-bottom { padding: 4px; gap: 4px; }
   .canvas-bottom #tool-hint { flex-basis: 100%; }
-  .tool-options select { max-width: 85px; }
   .command-menu:last-of-type > div { left: -70px; }
 }

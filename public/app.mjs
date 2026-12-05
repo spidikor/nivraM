@@ -13,7 +13,9 @@ import {createDocumentStore,validateProject,prepareRender,cloneData,DEFAULT_EXPO
 import {createJobController} from './modules/jobs.mjs';
 import {prepareCleanupPreview} from './modules/cleanup.mjs';
 import {stereoEditNotice} from './modules/bond-edit.mjs';
-import {editAtom,createBond,editBond,placeRing as ringCandidate,deleteEntities,translateAtoms} from './modules/edit-commands.mjs';
+import {mountDrawingTools,placementDigit} from './modules/drawing-tools.mjs';
+import {createPreview,drawGhost} from './modules/placement-preview.mjs';
+import {editAtom,createBond,extendAtom,editBond,placeRing as ringCandidate,deleteEntities,translateAtoms} from './modules/edit-commands.mjs';
 import {initializeKeyboardEditor} from './modules/keyboard-edit.mjs';
 import {initializeThemeToggle} from './modules/theme.mjs';
 import {initializeCanvasMenu} from './modules/canvas-menu.mjs';
@@ -38,7 +40,7 @@ let graph=empty(),scene=null,tool='select',element='C',selected=new Set(),select
 let style={bondWidth:4.2,labelSize:36,bondSpacing:0.14,labelPadding:0.04,color:true,hashBondStyle:'engine'};
 let busy=false,drag=null,view={x:0,y:0,width:800,height:500},activeJob=null;
 let keyboardEditor=null,fragmentShelf=null,structureCommands=null;
-let canvasMenu=null;
+let canvasMenu=null,drawingTools=null,preview=null,shiftHeld=false;
 let elementEntry=null,elementPalette=null,hover=null,autoFit=true,resizeFitPending=false;
 let symbolPreview=null;
 let cleanupPreview=null,cleanupJob=null,cleanupVersion='version not reported';
@@ -62,7 +64,8 @@ function notify(message,error=false,duration=error?11000:4500){
   toastTimer=setTimeout(()=>$('toast').hidden=true,duration);
 }
 function setBusy(value,label='Working…'){
-  if(value){canvasMenu?.close();elementPalette?.close();}
+  if(value){preview?.clear();drawingTools?.close();canvasMenu?.close();elementPalette?.close();}
+  else preview?.schedule();
   busy=value;document.body.classList.toggle('busy',value);$('request-status').textContent=value?label:'Ready';
   for(const id of ['export-width','margin-mode','margin-value','transparent-background','reset-margin','export-svg-button','remove-chemistry-metadata'])$(id).disabled=value;
   keyboardEditor?.refresh();fragmentShelf?.refresh();structureCommands?.refresh();
@@ -95,7 +98,7 @@ function enteredLabelPadding(){
 function syncHistory(){const state=documentStore.historyState();$('undo-button').disabled=!state.canUndo;$('redo-button').disabled=!state.canRedo;}
 documentStore.subscribe(syncHistory);
 let stereoGuidance=null;
-function setView(v){stereoGuidance?.clear();view=v;svg.setAttribute('viewBox',`${v.x} ${v.y} ${v.width} ${v.height}`);}
+function setView(v){preview?.schedule();stereoGuidance?.clear();view=v;svg.setAttribute('viewBox',`${v.x} ${v.y} ${v.width} ${v.height}`);}
 function fit(){
   resizeFitPending=false;
   elementEntry?.close();cancelDrag();autoFit=true;
@@ -313,8 +316,8 @@ function setSelection(atoms,bonds){
   selectedBonds=new Set(bonds);
   paintSelection();
 }
-function setTool(value){elementEntry?.close();cancelDrag();tool=value;for(const b of document.querySelectorAll('[data-tool]')){const active=b.dataset.tool===value;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}
-  const hints={select:'Select atoms, drag a selection rectangle, or drag selected atoms.',atom:`Click an atom to change it to ${element}, or click empty space to add one.`,bond:'Drag from an atom to create a bond. Click a bond to change its type.',ring:'Click empty space, an atom, or a bond to place a ring.',erase:'Click an atom or bond, or drag from empty space to erase atoms on release.'};
+function setTool(value){preview?.clear();preview?.schedule();elementEntry?.close();cancelDrag();tool=value;for(const b of document.querySelectorAll('[data-tool]')){const active=b.dataset.tool===value;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}
+  const hints={select:'Select atoms, drag a selection rectangle, or drag selected atoms.',atom:`Click an atom to change it to ${element}, or click empty space to add one.`,bond:'Click an atom to extend it, or press 1, 2 or 3. Drag to draw. Click a bond to change its type.',ring:'Click to place a ring. Hold Shift for the other orientation.',erase:'Click an atom or bond, or drag from empty space to erase atoms on release.'};
   $('tool-hint').textContent=hints[value];svg.style.cursor=value==='select'?'default':'crosshair';
 }
 function setElement(symbol){element=symbol;elementPalette?.refresh();setTool('atom');}
@@ -351,7 +354,61 @@ async function editCommand(build,options={}){
   }catch(error){notify(error.message,true);return false;}
 }
 async function deleteSelection(){if(!selected.size&&!selectedBonds.size)return;await editCommand(()=>deleteEntities(graph,{atomIds:[...selected],bondIds:[...selectedBonds]}),{resetSelection:true});}
-async function placeRing(p,atomId,bondId){return editCommand(()=>ringCandidate(graph,{position:p,atomId,bondId,type:$('ring-type').value,makeId:uid}));}
+function placementSpec(hit,mirror,kind=drawingTools.value(tool)){
+  if(!hit||(!hit.atomId&&!(tool==='ring'&&hit.bondId)))return null;
+  return {tool,kind,atomId:hit.atomId??null,bondId:hit.bondId??null,mirror,revision:documentStore.getSnapshot().revision};
+}
+function buildPlacement(spec,makeId){
+  if(spec.revision!==documentStore.getSnapshot().revision)throw new Error('The drawing changed. Point at the anchor again.');
+  const {atomId,bondId,kind,mirror}=spec;
+  return spec.tool==='bond'?extendAtom(graph,{atomId,kind,mirror,makeId}):
+    ringCandidate(graph,{atomId,bondId,type:kind,mirror,makeId});
+}
+function commitPlacement(spec){
+  if(busy||!spec)return;
+  let candidate;
+  return editCommand(()=>{
+    candidate=buildPlacement(spec,uid);
+    return candidate;
+  },{verifyResult:result=>assertPlacementCoordinates(candidate.graph,result.graph)});
+}
+function assertPlacementCoordinates(expected,actual){
+  const byId=new Map(actual.atoms.map(a=>[a.id,a]));
+  if(byId.size!==expected.atoms.length||expected.atoms.some(a=>{
+    const b=byId.get(a.id);
+    return !b||Math.abs(a.x-b.x)>1e-8||Math.abs(a.y-b.y)>1e-8;
+  }))throw new Error('The proposed placement changed during validation. The drawing is unchanged.');
+}
+function previewCandidate(spec){
+  // Use temporary identifiers only for the isolated local validation request.
+  let serial=0;
+  const used=new Set([...graph.atoms,...graph.bonds].map(p=>p.id));
+  return buildPlacement(spec,prefix=>{
+    let id;do{id=prefix+'preview'+(++serial);}while(used.has(id));
+    return id;
+  });
+}
+async function checkPreview(candidate,signal){
+  const project=validateProject({...snapshot(),graph:candidate.graph});
+  const job=jobs.begin('placement-preview',{input:project.graph});
+  const cancel=()=>job.cancel('Placement changed.');
+  signal.addEventListener('abort',cancel,{once:true});
+  try{
+    const result=await api('render',{graph:project.graph,style:project.style},job);
+    assertPlacementCoordinates(project.graph,result.graph);
+    return prepareRender(result,project,document);
+  }
+  finally{signal.removeEventListener('abort',cancel);job.finish();}
+}
+function describePreview(){
+  if(!scene||busy||drag||!['bond','ring'].includes(tool)||drawingTools.isOpen()||
+    document.querySelector('dialog[open],.command-menu[open]')||elementPalette?.isOpen())return null;
+  return placementSpec(liveHover(),shiftHeld);
+}
+function liveHover(){
+  const hit=currentHover();
+  return hit&&svg.contains(document.elementFromPoint(hit.x,hit.y))?hit:null;
+}
 function rectangleAtoms(p,start){return (scene?.positions||[]).filter(a=>a.x>=Math.min(p.x,start.x)&&a.x<=Math.max(p.x,start.x)&&a.y>=Math.min(p.y,start.y)&&a.y<=Math.max(p.y,start.y)).map(a=>a.id);}
 function cancelDrag(){clearValenceFeedback();drag=null;gesture.replaceChildren();}
 // Keep the last canvas position when the pointer leaves for Edit > Paste.
@@ -372,7 +429,12 @@ for(const type of ['pointerenter','pointerdown','pointermove','pointerup','wheel
 function getPasteTarget(){
   return pastePointer&&insideCanvas(pastePointer)?world(point(pastePointer)):null;
 }
+svg.addEventListener('pointerenter',event=>{
+  hover={x:event.clientX,y:event.clientY};shiftHeld=event.shiftKey;preview.schedule();
+});
 svg.addEventListener('pointerdown',async event=>{
+  if(event.isPrimary===false||drag)return;
+  preview.clear();shiftHeld=event.shiftKey;
   elementEntry?.close();clearValenceFeedback();
   if(busy||event.button===2)return;keyboardEditor?.cancel('Pointer editing cancelled the unfinished bond.');svg.focus();const p=point(event),w=world(p),aid=nearestAtom(p),bid=aid?null:nearestBond(p);
   svg.setPointerCapture(event.pointerId);
@@ -386,13 +448,19 @@ svg.addEventListener('pointerdown',async event=>{
     else drag={kind:'erase-rect',p,clientX:event.clientX,clientY:event.clientY,active:false};
   }else if(tool==='atom'){
     await editCommand(()=>editAtom(graph,{atomId:aid,position:w,symbol:element,makeId:uid}));
-  }else if(tool==='ring'){await placeRing(w,aid,bid);}
+  }else if(tool==='ring'){
+    drag={kind:'ring',w,atomId:aid,bondId:bid,type:drawingTools.value('ring'),
+      spec:placementSpec({atomId:aid,bondId:bid},event.shiftKey)};
+  }
   else if(tool==='bond'){
-    if(bid){await editCommand(()=>editBond(graph,{bondId:bid,kind:$('bond-type').value}));
-    }else drag={kind:'bond',p,w,start:aid,base:copy(graph)};
+    if(bid){await editCommand(()=>editBond(graph,{bondId:bid,kind:drawingTools.value('bond')}));
+    }else drag={kind:'bond',p,w,start:aid,base:copy(graph),clientX:event.clientX,clientY:event.clientY,order:drawingTools.value('bond'),spec:aid?placementSpec({atomId:aid},event.shiftKey):null};
   }
 });
 svg.addEventListener('pointermove',event=>{
+  if(event.isPrimary===false)return;
+  shiftHeld=event.shiftKey;preview.schedule();
+  if(drag?.kind==='bond'&&Math.hypot(event.clientX-drag.clientX,event.clientY-drag.clientY)>4)drag.moved=true;
   if(!hover||hover.x!==event.clientX||hover.y!==event.clientY)elementEntry?.close();
   const hp=point(event),ha=nearestAtom(hp);hover={x:event.clientX,y:event.clientY,atomId:ha,bondId:ha?null:nearestBond(hp)};
   if(!drag||busy)return;const p=point(event);gesture.replaceChildren();
@@ -407,7 +475,7 @@ svg.addEventListener('pointermove',event=>{
       for(const id of ids){const a=positions.get(id);mark('circle',{cx:a.x,cy:a.y,r:12,fill:'var(--erase-fill)',stroke:'var(--erase-stroke)'},gesture);}
     }
   }
-  if(drag.kind==='bond')mark('line',{x1:drag.p.x,y1:drag.p.y,x2:p.x,y2:p.y,stroke:'var(--gesture-stroke)','stroke-width':2,'stroke-dasharray':'5 4'},gesture);
+  if(drag.kind==='bond'&&drag.moved)mark('line',{x1:drag.p.x,y1:drag.p.y,x2:p.x,y2:p.y,stroke:'var(--gesture-stroke)','stroke-width':2,'stroke-dasharray':'5 4'},gesture);
   if(drag.kind==='move')for(const id of drag.ids){const a=scene.positions.find(a=>a.id===id);if(a)mark('circle',{cx:a.x+p.x-drag.p.x,cy:a.y+p.y-drag.p.y,r:10,fill:'var(--gesture-fill)','fill-opacity':.2,stroke:'var(--gesture-stroke)'},gesture);}
 });
 svg.addEventListener('pointerup',async event=>{
@@ -419,16 +487,27 @@ svg.addEventListener('pointerup',async event=>{
     await editCommand(()=>deleteEntities(graph,{atomIds:rectangleAtoms(p,d.p)}),{resetSelection:true});
   }else if(d.kind==='move'&&Math.hypot(p.x-d.p.x,p.y-d.p.y)>1){
     await editCommand(()=>translateAtoms(d.base,{atomIds:d.ids,dx:w.x-d.w.x,dy:w.y-d.w.y}));
+  }else if(d.kind==='ring'){
+    if(!insideCanvas(event))return;
+    const atomId=nearestAtom(p),bondId=atomId?null:nearestBond(p);
+    if(atomId!==d.atomId||bondId!==d.bondId)return;
+    if(d.spec)await commitPlacement(d.spec);
+    else await editCommand(()=>ringCandidate(graph,{position:d.w,type:d.type,makeId:uid}));
   }else if(d.kind==='bond'){
-    await editCommand(()=>createBond(d.base,{startAtomId:d.start,startPosition:d.w,endAtomId:nearestAtom(p),endPosition:w,endSymbol:element,kind:$('bond-type').value,freeAngle:event.shiftKey,makeId:uid}));
+    if(d.spec&&!d.moved&&Math.hypot(event.clientX-d.clientX,event.clientY-d.clientY)<=4){
+      if(nearestAtom(p)===d.start)await commitPlacement(d.spec);
+      return;
+    }
+    await editCommand(()=>createBond(d.base,{startAtomId:d.start,startPosition:d.w,endAtomId:nearestAtom(p),endPosition:w,endSymbol:element,kind:d.order,freeAngle:event.shiftKey,makeId:uid}));
   }
 });
 svg.addEventListener('pointercancel',cancelDrag);
 // Completed pointerup clears drag before awaiting validation. Its natural
 // capture release must not dismiss the still-pending rejection feedback.
 svg.addEventListener('lostpointercapture',()=>{if(drag)cancelDrag();});
-svg.addEventListener('pointerleave',()=>{hover=null;elementEntry?.close();});
-window.addEventListener('blur',()=>{hover=null;elementEntry?.close();cancelDrag();});
+svg.addEventListener('pointercancel',()=>{hover=null;preview.clear();});
+svg.addEventListener('pointerleave',()=>{hover=null;preview.clear();elementEntry?.close();});
+window.addEventListener('blur',()=>{shiftHeld=false;hover=null;preview.clear();elementEntry?.close();cancelDrag();});
 document.addEventListener('compositionstart',()=>elementEntry?.close());
 document.addEventListener('focusin',()=>elementEntry?.close());
 svg.addEventListener('wheel',event=>{event.preventDefault();if(!busy)zoom(event.deltaY>0?1.12:1/1.12,point(event));},{passive:false});
@@ -512,6 +591,17 @@ $('apply-atom').onclick=async()=>{
   if(selected.size!==1)return;const g=copy(graph),a=g.atoms.find(a=>a.id===[...selected][0]);a.charge=$('atom-charge').valueAsNumber;a.isotope=$('atom-isotope').valueAsNumber;a.radicals=$('atom-radicals').valueAsNumber;await change(g,{proposedEdit:{before:copy(graph),after:g}});
 };
 for(const b of document.querySelectorAll('[data-tool]'))b.onclick=()=>setTool(b.dataset.tool);
+drawingTools=mountDrawingTools(document,setTool);
+const ghost=$('placement-preview');
+preview=createPreview({layer:ghost,hint:$('tool-hint'),describe:describePreview,build:previewCandidate,check:checkPreview,
+  paint:(candidate,spec,prepared)=>drawGhost(ghost,scene,candidate,spec.bondId,prepared)});
+for(const type of ['keydown','keyup'])document.addEventListener(type,event=>{
+  if(event.key==='Shift'){shiftHeld=type==='keydown';preview.schedule();}
+},true);
+document.addEventListener('scroll',()=>preview.schedule(),true);
+document.addEventListener('toggle',()=>preview.schedule(),true);
+document.addEventListener('focusin',()=>preview.schedule());
+documentStore.subscribe(()=>{preview.clear();preview.schedule();});
 elementPalette=initializeElementPalette({document,parent:$('elements'),onSelect:setElement,getSelected:()=>element});
 elementEntry=createElementEntry({
   getTarget:()=>{const hit=currentHover();return hit?.atomId?{id:hit.atomId,x:hit.x,y:hit.y}:null;},
@@ -532,6 +622,7 @@ $('help-button').onclick=()=>$('about-dialog').showModal();$('close-about').oncl
 document.addEventListener('keydown',event=>{
   if(event.defaultPrevented||event.isComposing)return;
   if(event.key==='Escape'){
+    hover=null;preview.clear();
     if(cleanupPreview||cleanupJob||$('cleanup-dialog').open){event.preventDefault();cancelCleanup();return;}
     if(document.querySelector('dialog[open]')){cancelPending();return;}
     if(keyboardEditor?.cancel()){event.preventDefault();return;}
@@ -541,30 +632,34 @@ document.addEventListener('keydown',event=>{
   const editing=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName)||event.target.isContentEditable;
   if(editing)return;
   if(event.key==='Shift')return;
-  if(elementPalette.isOpen()||event.target.closest?.('[role="menu"]')){elementEntry.close();return;}
+  if(drawingTools.isOpen()||elementPalette.isOpen()||document.querySelector('.command-menu[open]')||event.target.closest?.('[role="menu"]')){elementEntry.close();return;}
   if(event.ctrlKey||event.metaKey){
     elementEntry.close();
     const key=event.key.toLowerCase();if(['z','y','s','o','2'].includes(key)){event.preventDefault();if(key==='z')undo(event.shiftKey);else if(key==='y')undo(true);else if(key==='s')saveProject();else if(key==='o')$('file-input').click();else clean();}return;
   }
   if(event.repeat)return;
   if(event.altKey){elementEntry.close();return;}
-  const hit=currentHover();
+  const hit=liveHover();
   if(!drag&&hit?.atomId&&/^[a-z]$/i.test(event.key)&&elementEntry.input(event.key)){event.preventDefault();return;}
   elementEntry.close();
-  if(['1','2','3'].includes(event.key)){
-    event.preventDefault();if(busy)return;
-    if(hit?.bondId)editCommand(()=>editBond(graph,{bondId:hit.bondId,kind:event.key}));
-    else{$('bond-type').value=event.key;setTool('bond');}return;
+  const extend=tool==='bond'&&!!hit?.atomId;
+  const order=placementDigit(event,extend);
+  if(order){
+    event.preventDefault();if(busy||drag)return;
+    if(hit?.bondId)editCommand(()=>editBond(graph,{bondId:hit.bondId,kind:order}));
+    else if(extend)commitPlacement(placementSpec(hit,event.shiftKey,order));
+    else drawingTools.select('bond',order);
+    return;
   }
   if(event.key==='Delete'||event.key==='Backspace'){event.preventDefault();if(!busy)deleteSelection();return;}
   if(event.target!==svg)return;
   const hotkeys={v:'select',a:'atom',b:'bond',r:'ring',e:'erase'};if(hotkeys[event.key.toLowerCase()])setTool(hotkeys[event.key.toLowerCase()]);
 });
 window.addEventListener('beforeunload',event=>{if(documentStore.getSnapshot().dirty){event.preventDefault();event.returnValue='';}});
-function cancelPending(){cancelDrag();void elementEntry?.cancel();keyboardEditor?.cancel();structureCommands?.cancel();cancelCleanup();jobs.cancelAll();if(activeJob){activeJob=null;setBusy(false);}}
+function cancelPending(){preview.clear();cancelDrag();void elementEntry?.cancel();keyboardEditor?.cancel();structureCommands?.cancel();cancelCleanup();jobs.cancelAll();if(activeJob){activeJob=null;setBusy(false);}}
 document.addEventListener('pointerdown',event=>{if(event.target!==svg&&!svg.contains(event.target))elementEntry?.close();},true);
 new ResizeObserver(()=>{
-  elementEntry?.close();
+  preview.schedule();elementEntry?.close();
   if(!autoFit)return;
   if(busy)resizeFitPending=true;else fit();
 }).observe(svg);

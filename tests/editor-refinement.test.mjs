@@ -37,7 +37,7 @@ test('bond shortcut rechecks hover after Alt-pan without an extra pointer move',
   await ready(page);
   assert.deepEqual(await state(page),before);
   assert.equal(await page.locator('[data-tool="bond"]').getAttribute('aria-pressed'),'true');
-  assert.equal(await page.locator('#bond-type').inputValue(),'2');
+  assert.equal(await page.getAttribute('[data-tool=bond]','data-choice'),'2');
 });
 
 const close=(actual,expected,tolerance=1e-6)=>assert.ok(Math.abs(actual-expected)<=tolerance,`${actual} != ${expected}`);
@@ -187,10 +187,10 @@ test('hovered bond number shortcuts edit that bond without switching tools and r
   }
   const before=await state(page),canvas=await page.locator('#canvas').boundingBox();
   await page.mouse.move(canvas.x+10,canvas.y+10);await page.keyboard.press('2');await ready(page);
-  assert.equal(await page.getAttribute('[data-tool="bond"]','aria-pressed'),'true');assert.equal(await page.inputValue('#bond-type'),'2');
+  assert.equal(await page.getAttribute('[data-tool="bond"]','aria-pressed'),'true');assert.equal(await page.getAttribute('[data-tool=bond]','data-choice'),'2');
   assert.deepEqual((await state(page)).document.graph,before.document.graph);
   await page.fill('#export-width','3000');await page.keyboard.press('Control+A');await page.keyboard.press('3');
-  assert.equal(await page.inputValue('#export-width'),'3');assert.equal(await page.inputValue('#bond-type'),'2');
+  assert.equal(await page.inputValue('#export-width'),'3');assert.equal(await page.getAttribute('[data-tool=bond]','data-choice'),'2');
   assert.deepEqual((await state(page)).document.graph,before.document.graph);
 });
 
