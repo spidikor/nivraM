@@ -48,9 +48,10 @@ class AtomHydrogenRadicalTests(unittest.TestCase):
 
     def test_labels_follow_bonds_charge_and_radicals(self):
         cases = [('C', {0: 'CH<sub>4</sub>'}),
-                 ('CC', {0: 'CH<sub>3</sub>', 1: 'CH<sub>3</sub>'}),
-                 ('C=C', {0: 'CH<sub>2</sub>', 1: 'CH<sub>2</sub>'}),
-                 ('C#C', {0: 'CH', 1: 'CH'}),
+                 ('CC', {}), ('C=C', {}), ('C#C', {}),
+                 ('CC1CCCC1', {}), ('c1ccccc1', {}),
+                 ('[13CH3]C', {0: '<sup>13</sup>CH<sub>3</sub>'}),
+                 ('[CH2]C', {0: 'CH<sub>2</sub>'}),
                  ('[CH3]', {0: 'CH<sub>3</sub>'}),
                  ('[13CH3-:7]', {0: '<sup>13</sup>CH<sub>3</sub><sup>−</sup>:7'}),
                  ('N', {}), ('[C]', {})]

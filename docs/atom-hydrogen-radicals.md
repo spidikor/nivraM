@@ -1,14 +1,16 @@
-# Atom hydrogens and radicals candidate
+# Skeletal drawings, hydrogens and radicals
 
-New atoms retain the existing engine-default valence policy: explicitHs=0,
-noImplicit=false. The engine computes attached hydrogens; these are label counts,
-not extra graph atoms. Carbon-bound hydrogen counts now appear as CH, CH2, CH3 or
-CH4 using the existing outlined-label renderer. Heteroatom hydrogen labels remain
-engine-generated. Counts change with supported bond, charge and radical edits.
-Isotope, charge and atom-map information is retained on custom carbon labels;
-radical dots remain engine-drawn. No valence or hydride is invented for elements
-without an engine default. Imported hydrogen counts and noImplicit flags remain
-unchanged.
+**NEVER change the 2D default to explicit carbon and hydrogen lettering.**
+Ordinary bonded carbons are implicit at vertices and line ends, including
+terminal methyl groups. Use this convention for the canvas, drawing previews,
+SVG and PNG. Keep the 3D viewer's separate label policy intact.
+
+Preserve necessary labels for isolated atoms, heteroatoms, isotopes, formal
+charges, atom maps, radicals and separately authored hydrogen atoms. The
+renderer counts attached hydrogens without duplicating explicit neighbors.
+New atoms retain explicitHs=0 and noImplicit=false. Imported counts and
+noImplicit flags survive unchanged. Changing the display must never change
+formulae, valence, stereochemistry or editable graph data.
 
 Selected atom now has a separate Unpaired electrons (radicals) field, 0–8.
 An incompatible requested count is rejected instead of accepting a sanitized,

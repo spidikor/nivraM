@@ -39,16 +39,21 @@ def checked_style(style: dict | None) -> dict:
     return out
 
 def hydrogen_carbon_labels(mol: Chem.Mol) -> dict[int, str]:
-    """Expose carbon-bound H counts without creating atoms or changing valence.
+    """Keep chemically necessary carbon labels in an otherwise skeletal drawing.
 
-    RDKit already labels heteroatom hydrogens. Its default skeletal carbon
-    labels hide attached H; provide those labels explicitly, retaining isotope,
-    charge and atom map declarations. Radical marks remain drawer-owned.
+    NEVER change the 2D default to explicit C and H labels. Ordinary bonded
+    carbons, including terminal methyl groups, are vertices and line ends.
+    Preserve isolated atoms and annotations. An actual H vertex stays in the
+    graph, distinct from the implicit H count. Heteroatoms use the drawer.
     """
     labels = {}
     for atom in mol.GetAtoms():
         count = atom.GetTotalNumHs()  # excludes separate neighboring H atoms
         if atom.GetAtomicNum() != 6 or not count:
+            continue
+        if (atom.GetDegree() and not atom.GetIsotope() and not atom.GetFormalCharge()
+                and not atom.GetAtomMapNum() and not atom.GetNumRadicalElectrons()
+                and not any(a.GetAtomicNum() == 1 for a in atom.GetNeighbors())):
             continue
         isotope = atom.GetIsotope()
         label = (f'<sup>{isotope}</sup>' if isotope else '') + 'CH'
@@ -80,6 +85,7 @@ def render_scene(graph: dict, style: dict | None = None) -> dict:
     font=system_arial()
     drawer=rdMolDraw2D.MolDraw2DSVG(width,height,noFreetype=False)
     opts=drawer.drawOptions();opts.clearBackground=False;opts.padding=0.08
+    opts.explicitMethyl=False  # Lock skeletal line ends even if the library default changes.
     opts.fontFile=font
     opts.fixedBondLength=65;opts.fixedFontSize=int(style['labelSize']);opts.bondLineWidth=style['bondWidth']
     opts.multipleBondOffset=style['bondSpacing'];opts.addStereoAnnotation=False

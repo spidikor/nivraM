@@ -293,10 +293,22 @@ function paintSelection(){
   overlay.replaceChildren();if(!scene)return;
   const pos=new Map(scene.positions.map(p=>[p.id,p]));
   const radius=Math.max(22,style.labelSize*1.05);
-  for(const b of graph.bonds){
+  const bandWidth=style.bondWidth+16;
+  const wideBonds=new Set();
+  for(const [index,b] of graph.bonds.entries()){
     if(!selectedBonds.has(b.id))continue;
     const a=pos.get(b.begin),c=pos.get(b.end);
-    mark('line',{x1:a.x,y1:a.y,x2:c.x,y2:c.y,'stroke-width':style.bondWidth+10});
+    mark('line',{x1:a.x,y1:a.y,x2:c.x,y2:c.y,'stroke-width':bandWidth});
+    if(b.order!==1||b.stereo||b.direction)wideBonds.add('bond-'+index);
+  }
+  // Trace the actual outer strokes of multiple bonds, including asymmetric
+  // ring doubles. Keep the central band continuous through gaps and labels.
+  if(wideBonds.size){
+    for(const path of drawing.querySelectorAll('path')){
+      if(!Array.from(path.classList).some(name=>wideBonds.has(name)))continue;
+      const band=mark('path',{d:path.getAttribute('d'),'stroke-width':bandWidth});
+      if(path.hasAttribute('transform'))band.setAttribute('transform',path.getAttribute('transform'));
+    }
   }
   for(const id of selected){
     const p=pos.get(id);if(!p)continue;

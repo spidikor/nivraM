@@ -10,6 +10,27 @@ class SceneTests(unittest.TestCase):
         self.assertNotIn('<image',s['svg']);self.assertNotIn('@font-face',s['svg'])
         self.assertNotIn('<text',s['svg'])
         self.assertTrue(any(e.tag.endswith('path') and e.attrib.get('class')=='atom-2' for e in root))
+    def test_default_is_skeletal_in_the_actual_vector_artwork(self):
+        # NEVER change the default to explicit C/H. Check paths, not just options.
+        for smiles in ('CC1CCCC1', 'C1CCCCC1', 'CC', 'C=C', 'C#C', 'c1ccccc1'):
+            with self.subTest(smiles=smiles):
+                graph = import_structure(smiles)
+                before = copy.deepcopy(graph)
+                root = ET.fromstring(render_scene(graph)['svg'])
+                classes = [e.get('class', '') for e in root.iter() if e.tag.endswith('path')]
+                self.assertTrue(any(c.startswith('bond-') for c in classes))
+                self.assertFalse(any(c.startswith('atom-') for c in classes))
+                self.assertEqual(graph, before)
+
+    def test_essential_atom_ink_survives_skeletal_default(self):
+        for smiles, expected in [('NCO', {0, 2}), ('[13CH3]C', {0}), ('[CH2]C', {0}),
+                                 ('[CH2+]C', {0}), ('[CH3:7]C', {0}), ('C', {0})]:
+            with self.subTest(smiles=smiles):
+                root = ET.fromstring(render_scene(import_structure(smiles))['svg'])
+                labels = {e.get('class') for e in root.iter()
+                          if e.tag.endswith('path') and e.get('class', '').startswith('atom-')}
+                self.assertEqual(labels, {'atom-' + str(i) for i in expected})
+
     def test_element_palette(self):
         s=render_scene(import_structure('NCCO'))
         self.assertIn('#333399',s['svg']);self.assertIn('#FF0000',s['svg'])

@@ -4,6 +4,12 @@ This repository contains development source, tests, documentation, and synthetic
 
 A local Windows small-molecule editor with coordinate-preserving drawing and PNG export. This is a development candidate. Exact Marvin JS cleanup equivalence and the full scientific Goal are not yet satisfied.
 
+**Never change the 2D default to explicit C and H labels.** Keep ordinary
+carbons skeletal and preserve chemically necessary annotations. The
+[structure fidelity requirement](docs/structure-fidelity.md) is at least
+99.95% unrounded for each case on each of the three required surfaces.
+Passing development tests alone cannot establish this result.
+
 ## Run the source on Windows
 
 The Windows development target is Windows 11 (build 22000 or newer); historical native checks were performed on Windows 11 build 26200. This candidate requires 64-bit CPython 3.12.14, the locally prepared signed RDKit 2025.09.6 adaptation (`2025.9.6+nivram.2`), and the versions in requirements-windows-lock.txt. Follow [signed RDKit preparation](docs/SIGNED-RDKIT-BUILD.md) before installing the lock. The desktop shell uses pywebview/WebView2. Microsoft Edge WebView2 Runtime is an explicit prerequisite.

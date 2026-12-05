@@ -27,11 +27,13 @@ body {
 :root[data-theme="dark"] #selection { opacity: .45; }
 #selection-halo stop { stop-color: var(--selection-blue); }
 #selection circle { stroke: none; }
-#selection line {
+#selection line, #selection path {
+  fill: none;
+  stroke-linejoin: round;
   stroke: var(--selection-blue);
   stroke-linecap: round;
-  opacity: .55;
-  filter: blur(2px);
+  /* Share the atom tint. Only soften the outer edge of the wider band. */
+  filter: blur(1px);
 }
 #placement-preview {
   color: #737373;

@@ -50,8 +50,8 @@ test('actual Apply command N → ammonium → N updates implicit and drawing H, 
 test('bond order and charge/radical edits recalculate H without persisting a derived override',async()=>{
  const f=fixture();await f.apply(1,1);assert.deepEqual(f.context.scene.implicitHs,[3]);assert.deepEqual(f.context.scene.drawingHs,[3]);await f.context.undo();assert.deepEqual(f.context.scene.drawingHs,[3]);assert.equal(f.context.graph.atoms[0].radicals,0);
  const c=fixture({atoms:[atom('C'),{...atom('C'),id:'b',x:1.5}],bonds:[{id:'ab',begin:'a',end:'b',order:1}]});
- assert.deepEqual(c.context.scene.labels,{'0':'CH<sub>3</sub>','1':'CH<sub>3</sub>'});
- const next=structuredClone(c.context.graph);next.bonds[0].order=2;assert(await c.context.change(next));assert.deepEqual(c.context.scene.labels,{'0':'CH<sub>2</sub>','1':'CH<sub>2</sub>'});await c.context.undo();assert.deepEqual(c.context.scene.implicitHs,[3,3]);
+ assert.deepEqual(c.context.scene.labels,{});assert.deepEqual(c.context.scene.drawingHs,[3,3]);
+ const next=structuredClone(c.context.graph);next.bonds[0].order=2;assert(await c.context.change(next));assert.deepEqual(c.context.scene.labels,{});assert.deepEqual(c.context.scene.drawingHs,[2,2]);await c.context.undo();assert.deepEqual(c.context.scene.implicitHs,[3,3]);
  await c.apply(1);assert.deepEqual(c.context.scene.implicitHs,[2,3]);assert.equal(c.context.scene.labels['0'],'CH<sub>2</sub><sup>+</sup>');assert.deepEqual(c.errors,[]);
 });
 test('explicit fixed H and noImplicit survive charge edits; invalid neutralization preserves history',async()=>{

@@ -362,3 +362,47 @@ test('desktop menus, inspector, drawing focus and compact layout stay keyboard a
     assert(geometry.overflow<=1&&geometry.height>=120&&geometry.clear,JSON.stringify({width,...geometry}));
   }
 });
+
+test('skeletal selection extends beyond both outside strokes in light and dark',async t=>{
+  const page=await editor(t),canvas=page.locator('#canvas');
+  for(const theme of ['light','dark']){
+    if(theme==='dark')await page.locator('#theme-toggle').click();
+    for(const order of [1,2,3]){
+      const vertical=order===2;
+      const graph={atoms:[{id:'a',symbol:'C',x:0,y:0},
+        {id:'b',symbol:'C',x:vertical?0:1.5,y:vertical?1.5:0}],
+        bonds:[{id:'ab',begin:'a',end:'b',order}]};
+      assert(await page.evaluate(graph=>window.nivramDocument.openProject({schema:'nivram/1',graph}),graph));
+      await canvas.click({position:{x:10,y:10}});
+      const before=await canvas.screenshot();
+      await page.keyboard.press('Control+a');
+      const after=await canvas.screenshot();
+      const margins=await page.evaluate(async ([images,vertical])=>{
+        const [plain,blue]=await Promise.all(images.map(async src=>{
+          const img=new Image();img.src='data:image/png;base64,'+src;await img.decode();
+          const c=document.createElement('canvas');c.width=img.width;c.height=img.height;
+          const ctx=c.getContext('2d');ctx.drawImage(img,0,0);
+          return ctx.getImageData(0,0,c.width,c.height);
+        }));
+        const line=document.querySelector('#selection line'),box=document.querySelector('#canvas').getBoundingClientRect();
+        const pt=new DOMPoint((line.x1.baseVal.value+line.x2.baseVal.value)/2,
+          (line.y1.baseVal.value+line.y2.baseVal.value)/2).matrixTransform(line.getScreenCTM());
+        const x=Math.round((pt.x-box.x)*plain.width/box.width),y=Math.round((pt.y-box.y)*plain.height/box.height);
+        const color=(img,n)=>{
+          const i=4*((y+(vertical?0:n))*img.width+x+(vertical?n:0));
+          return [...img.data.slice(i,i+3)];
+        };
+        const delta=(a,b)=>Math.max(...a.map((v,i)=>Math.abs(v-b[i])));
+        const bg=color(plain,-48),ink=[],tint=[];
+        for(let n=-47;n<=47;n++){
+          const a=color(plain,n),b=color(blue,n);
+          if(delta(a,bg)>28)ink.push(n);
+          if(delta(a,b)>24&&b[2]>b[0])tint.push(n);
+        }
+        return [ink[0]-tint[0],tint.at(-1)-ink.at(-1)];
+      },[[before,after].map(image=>image.toString('base64')),vertical]);
+      assert(margins.every(n=>n>=3),theme+' order '+order+' exposed blue pixels '+margins);
+      t.diagnostic(theme+' order '+order+' exposed blue pixels '+margins);
+    }
+  }
+});
