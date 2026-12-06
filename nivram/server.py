@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, unquote
 import copy
 import hmac
+import io
 import json
 import mimetypes
 import re
@@ -33,6 +34,8 @@ REJECTION_DRAIN_BYTES = 65_536
 REJECTION_DRAIN_SECONDS = .25
 MAX_REQUEST_BODY_BYTES = 4_000_000
 MAX_REQUEST_JSON_DEPTH = 64
+MAX_ACTIVE_HANDLERS = 32
+REQUEST_HEADERS_SECONDS = 5.0
 REQUEST_BODY_SECONDS = 10.0
 CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -170,11 +173,42 @@ class NamingJobs:
                     'maximumJobRecords': MAX_JOB_RECORDS}
 
 
+class _HeaderDeadlineReader(io.RawIOBase):
+    """Recalculate the absolute pre-dispatch deadline for every socket read."""
+    def __init__(self, raw, handler):
+        super().__init__()
+        self._raw = raw
+        self._handler = handler
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        deadline = self._handler._request_headers_deadline
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('Request headers deadline expired.')
+            self._handler.connection.settimeout(remaining)
+        return self._raw.readinto(buffer)
+
+    def fileno(self):
+        return self._raw.fileno()
+
+    def close(self):
+        try:
+            self._raw.close()
+        finally:
+            super().close()
+
+
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    maximum_active_handlers = MAX_ACTIVE_HANDLERS
 
     def __init__(self, *args, **kwargs):
+        self._handler_slots = threading.BoundedSemaphore(self.maximum_active_handlers)
         self.naming_jobs = NamingJobs()
         self.conformer_jobs = NamingJobs()
         self.coordinate_recovery_jobs = NamingJobs()
@@ -186,6 +220,23 @@ class LocalServer(ThreadingHTTPServer):
         self.population_state_jobs = PopulationStateJobs(self.import_preparation)
         self.worker_shutdown_receipt = None
         super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        """Reject excess sockets before ThreadingHTTPServer allocates a thread."""
+        if not self._handler_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._handler_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._handler_slots.release()
 
     def scientific_jobs_status(self):
         return {**self.naming_jobs.snapshot(), 'shutdown': self.worker_shutdown_receipt,
@@ -222,6 +273,39 @@ class LocalServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'nivraM-local'
+    def setup(self):
+        self._request_headers_deadline = None
+        self._request_headers_previous_timeout = None
+        super().setup()
+        raw_reader = self.rfile.detach()
+        self.rfile = io.BufferedReader(_HeaderDeadlineReader(raw_reader, self))
+    def _finish_request_headers(self):
+        if self._request_headers_deadline is None:
+            return
+        self._request_headers_deadline = None
+        previous_timeout = self._request_headers_previous_timeout
+        self._request_headers_previous_timeout = None
+        try:
+            self.connection.settimeout(previous_timeout)
+        except OSError:
+            pass
+    def handle_one_request(self):
+        self._request_headers_previous_timeout = self.connection.gettimeout()
+        self._request_headers_deadline = time.monotonic() + REQUEST_HEADERS_SECONDS
+        try:
+            return super().handle_one_request()
+        finally:
+            self._finish_request_headers()
+    def parse_request(self):
+        try:
+            parsed = super().parse_request()
+            deadline = self._request_headers_deadline
+            if parsed and deadline is not None and time.monotonic() >= deadline:
+                self.close_connection = True
+                return False
+            return parsed
+        finally:
+            self._finish_request_headers()
     def log_message(self, *_):
         pass  # HTTP request logging is disabled.
     def _send(self, status, payload, mime='application/json; charset=utf-8', *, close=False):
