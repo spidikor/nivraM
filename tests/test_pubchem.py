@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import io
 import json
 import socket
@@ -13,6 +14,7 @@ from urllib.parse import parse_qs
 from nivram import pubchem
 from nivram.chemistry import import_structure
 from nivram.worker_processes import CancellationToken, WorkerCancelled, WorkerOutputLimit
+from nivram.worker_resource_limits import ResourceLimitsUnavailable
 
 
 def provider_body(smiles='CCO', name='ethanol', cid=702):
@@ -20,9 +22,26 @@ def provider_body(smiles='CCO', name='ethanol', cid=702):
         {'CID': cid, 'SMILES': smiles, 'IUPACName': name}]}}).encode()
 
 
-def worker_result(smiles='CCO', name='ethanol', cid=702):
+def worker_result(smiles='CCO', name='ethanol', cid=702, response_digest=None):
     return {'status': 'ok', 'records': [{'CID': cid, 'SMILES': smiles, 'IUPACName': name}],
-            'retrievedAt': '2026-09-21T12:00:00+00:00', 'errorCode': None}
+            'retrievedAt': '2026-09-21T12:00:00+00:00', 'errorCode': None,
+            'responseDigest': response_digest or hashlib.sha256(
+                provider_body(smiles, name, cid)).hexdigest()}
+
+
+def worker_limits():
+    return {'installed': True, 'platform': 'windows', 'mechanism': 'job_object',
+            'scope': 'current_worker_process', 'memory_bytes': pubchem.MEMORY_BYTES,
+            'cpu_user_time_100ns': int(pubchem.CPU_SECONDS * 10_000_000),
+            'cpu_seconds': pubchem.CPU_SECONDS, 'active_process_limit': 1,
+            'memory_metric': 'process_commit_bytes', 'cpu_metric': 'process_user_time',
+            'kill_on_job_close': True, 'handle_inheritable': False,
+            'assigned': True, 'verified': True, 'limit_flags': 0x210A}
+
+
+def completed_worker_result(submission, data=None):
+    return pubchem._complete_worker_result(
+        copy.deepcopy(submission), copy.deepcopy(data or worker_result()), worker_limits())
 
 
 class Response:
@@ -50,16 +69,19 @@ class PubChemTests(unittest.TestCase):
         self.addCleanup(self.guards.close)
         self.guards.enter_context(patch.object(socket, 'socket', side_effect=AssertionError('No network in tests')))
         self.guards.enter_context(patch.object(subprocess, 'Popen', side_effect=AssertionError('No child in tests')))
+        self.guards.enter_context(patch(
+            'nivram.worker_resource_limits.install_worker_limits', return_value=worker_limits()))
 
     def submission(self, smiles='CCO'):
         return pubchem.prepare_submission(import_structure(smiles), 17)
 
     def lookup(self, original='CCO', returned='CCO', *, data=None, side_effect=None):
+        submission = self.submission(original)
         runner = Mock()
         runner.run.side_effect = side_effect
         runner.run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps(
-            worker_result(returned) if data is None else data), stderr='')
-        submission = self.submission(original)
+            completed_worker_result(submission, worker_result(returned) if data is None else data)),
+            stderr='')
         before = copy.deepcopy(submission)
         result = pubchem.lookup_submission(submission, supervisor=runner, cancellation_token=CancellationToken())
         self.assertEqual(submission, before)
@@ -82,7 +104,7 @@ class PubChemTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pubchem.prepare_submission({'atoms': [], 'bonds': []}, 1)
 
-    def test_lookup_worker_gets_only_disclosed_smiles_and_limits(self):
+    def test_lookup_worker_gets_exact_submission_and_limits(self):
         result, runner = self.lookup()
         self.assertEqual(result['status'], 'matched')
         self.assertEqual(result['name'], 'ethanol')
@@ -90,10 +112,13 @@ class PubChemTests(unittest.TestCase):
         self.assertIs(result['preferredIUPACName'], False)
         args, kw = runner.run.call_args
         self.assertEqual(args[0][-3:], ['-m', 'nivram.pubchem', '--worker'])
-        self.assertEqual(json.loads(kw['input_text']), {'smiles': 'CCO'})
+        worker_input = json.loads(kw['input_text'])
+        self.assertEqual(worker_input['disclosure']['submittedSmiles'], 'CCO')
+        self.assertEqual(worker_input['inputIdentity']['graphHash'], result['inputIdentity']['graphHash'])
+        self.assertEqual(worker_input['graph'], self.submission()['graph'])
         self.assertLessEqual(kw['timeout_seconds'], 20)
-        self.assertLessEqual(kw['max_input_bytes'], 65536)
-        self.assertLessEqual(kw['max_stdout_bytes'], 131072)
+        self.assertLessEqual(kw['max_input_bytes'], 4_200_000)
+        self.assertLessEqual(kw['max_stdout_bytes'], 300_000)
         self.assertEqual(runner.run.call_count, 1)
         record = result['records'][0]
         self.assertEqual((record['CID'], record['submittedSmiles'], record['returnedSmiles']), (702, 'CCO', 'CCO'))
@@ -128,6 +153,49 @@ class PubChemTests(unittest.TestCase):
 
     def test_invalid_returned_chemistry_cannot_match(self):
         result, _ = self.lookup(returned='not-a-SMILES')
+        self.assertEqual(result['status'], 'failed')
+        self.assertIsNone(result['name'])
+
+    def test_parent_never_parses_provider_smiles(self):
+        submission = self.submission()
+        payload = completed_worker_result(submission)
+        runner = Mock()
+        runner.run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr='')
+        with patch('nivram.naming.validate_name_round_trip',
+                   side_effect=AssertionError('Provider chemistry must remain in the worker')):
+            result = pubchem.lookup_submission(
+                submission, supervisor=runner, cancellation_token=CancellationToken())
+        self.assertEqual(result['status'], 'matched')
+        self.assertEqual(result['name'], 'ethanol')
+
+    def test_worker_comparison_bindings_are_required(self):
+        submission = self.submission()
+        for field, replacement in (('graphHash', '0' * 64),
+                                   ('responseDigest', '1' * 64),
+                                   ('recordDigest', '2' * 64)):
+            payload = completed_worker_result(submission)
+            if field == 'graphHash':
+                payload[field] = replacement
+            else:
+                payload['records'][0]['match']['binding'][field] = replacement
+            runner = Mock()
+            runner.run.return_value = SimpleNamespace(
+                returncode=0, stdout=json.dumps(payload), stderr='')
+            with self.subTest(field=field):
+                result = pubchem.lookup_submission(
+                    submission, supervisor=runner, cancellation_token=CancellationToken())
+                self.assertEqual(result['status'], 'failed')
+                self.assertIsNone(result['name'])
+
+    def test_parent_requires_verified_worker_quotas(self):
+        submission = self.submission()
+        payload = completed_worker_result(submission)
+        payload['limits']['memory_bytes'] -= 1
+        runner = Mock()
+        runner.run.return_value = SimpleNamespace(
+            returncode=0, stdout=json.dumps(payload), stderr='')
+        result = pubchem.lookup_submission(
+            submission, supervisor=runner, cancellation_token=CancellationToken())
         self.assertEqual(result['status'], 'failed')
         self.assertIsNone(result['name'])
 
@@ -187,6 +255,7 @@ class PubChemTests(unittest.TestCase):
         self.assertEqual(opener.open.call_count, 1)
         self.assertLessEqual(opener.open.call_args.kwargs['timeout'], 15)
         self.assertEqual(response.read_sizes, [131073])
+        self.assertEqual(result['responseDigest'], hashlib.sha256(response.raw).hexdigest())
         self.assertTrue(response.closed)
 
     def test_redirect_handler_forbids_following(self):
@@ -226,12 +295,15 @@ class PubChemTests(unittest.TestCase):
             self.assertNotIn('PRIVATE', json.dumps(result))
 
     def test_frozen_worker_uses_explicit_packaged_route_or_reports_unavailable(self):
+        submission = self.submission()
         runner = Mock()
-        runner.run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps(worker_result()), stderr='')
+        runner.run.return_value = SimpleNamespace(
+            returncode=0, stdout=json.dumps(completed_worker_result(submission)), stderr='')
         with patch.object(pubchem.sys, 'frozen', True, create=True), \
                 patch.object(pubchem.sys, 'executable', 'C:/synthetic/nivraM.exe'), \
                 patch.object(pubchem.Path, 'is_file', return_value=True):
-            result = pubchem.lookup_submission(self.submission(), supervisor=runner, cancellation_token=CancellationToken())
+            result = pubchem.lookup_submission(
+                submission, supervisor=runner, cancellation_token=CancellationToken())
         self.assertEqual(result['status'], 'matched')
         self.assertEqual(runner.run.call_args.args[0], ['C:\\synthetic\\nivram-worker.exe', '--pubchem'])
         runner.reset_mock()
@@ -274,8 +346,12 @@ class PubChemTests(unittest.TestCase):
             self.assertEqual(result['status'], 'failed')
 
     def test_worker_rejects_nested_empty_oversized_or_extra_inputs_without_request(self):
-        for payload in ({'smiles': {}}, {'smiles': ''}, {'smiles': 'x' * 16385},
-                        {'smiles': 'CCO', 'endpoint': 'https://other.test/'}, []):
+        prepared = self.submission()
+        extra = copy.deepcopy(prepared)
+        extra['endpoint'] = 'https://other.test/'
+        changed = copy.deepcopy(prepared)
+        changed['inputIdentity']['smiles'] = 'CO'
+        for payload in ({'smiles': {}}, extra, changed, []):
             stdin = SimpleNamespace(buffer=io.BytesIO(json.dumps(payload).encode()))
             stdout = io.StringIO()
             with patch.object(pubchem.sys, 'stdin', stdin), patch.object(pubchem.sys, 'stdout', stdout), \
@@ -284,13 +360,31 @@ class PubChemTests(unittest.TestCase):
             request.assert_not_called()
             self.assertEqual(json.loads(stdout.getvalue())['status'], 'failed')
 
+    def test_worker_fails_closed_before_input_when_quotas_are_unavailable(self):
+        stdin = SimpleNamespace(buffer=Mock())
+        stdin.buffer.read.side_effect = AssertionError('Unbounded worker read its input')
+        with patch('nivram.worker_resource_limits.install_worker_limits',
+                   side_effect=ResourceLimitsUnavailable()), \
+                patch.object(pubchem.sys, 'stdin', stdin), \
+                patch.object(pubchem.sys, 'stdout', io.StringIO()) as out, \
+                patch.object(pubchem, '_request_smiles') as request:
+            self.assertNotEqual(pubchem.worker_main(), 0)
+        stdin.buffer.read.assert_not_called()
+        request.assert_not_called()
+        self.assertEqual(json.loads(out.getvalue())['errorCode'], 'worker_unavailable')
+
     def test_worker_sends_only_valid_smiles_and_fixed_json(self):
-        with patch.object(pubchem.sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(b'{"smiles":"CCO"}'))), \
+        prepared = self.submission()
+        encoded = json.dumps(prepared).encode()
+        with patch.object(pubchem.sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(encoded))), \
                 patch.object(pubchem.sys, 'stdout', io.StringIO()) as out, \
                 patch.object(pubchem, '_request_smiles', return_value=worker_result()) as request:
             self.assertEqual(pubchem.worker_main(), 0)
         request.assert_called_once_with('CCO')
-        self.assertEqual(json.loads(out.getvalue()), worker_result())
+        result = json.loads(out.getvalue())
+        self.assertEqual(result, completed_worker_result(prepared))
+        self.assertEqual(result['records'][0]['match']['binding']['graphHash'],
+                         prepared['inputIdentity']['graphHash'])
 
 
 if __name__ == '__main__':
