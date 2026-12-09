@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from rdkit import Chem, rdBase
 
-from .chemistry import graph_to_mol
+from .chemistry import MAX_ATOMS, MAX_BONDS, graph_to_mol
 from .properties import input_identity, utc_timestamp
 from .worker_processes import (CancellationToken, DEFAULT_SUPERVISOR, WorkerCancelled,
                                WorkerOutputLimit, WorkerSupervisor)
@@ -135,6 +135,9 @@ def validate_name_round_trip(graph: dict, parsed_smiles: str) -> dict:
     warnings = []
     if parsed is None or not parsed.GetNumAtoms():
         return {'status': 'failed', 'warnings': ['The parser returned invalid chemistry.']}
+    if parsed.GetNumAtoms() > MAX_ATOMS or parsed.GetNumBonds() > MAX_BONDS:
+        return {'status': 'failed', 'warnings': [
+            'The parsed structure exceeds the supported atom or bond limit.']}
     if any(atom.GetAtomMapNum() for atom in original.GetAtoms()):
         warnings.append('Atom-map annotations are retained in the drawing but are not encoded by a systematic chemical name.')
     # Atom maps are document annotations, not nomenclature. Only copies change.

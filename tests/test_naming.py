@@ -3,6 +3,8 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
+from rdkit import Chem
+
 from nivram.chemistry import import_structure
 from nivram.naming import name_structure, validate_name_round_trip
 
@@ -75,6 +77,14 @@ class NamingTests(unittest.TestCase):
 
     def test_invalid_parser_structure_is_not_a_match(self):
         self.assertEqual(validate_name_round_trip(import_structure('CCO'), 'not a SMILES')['status'], 'failed')
+
+    def test_round_trip_population_limit_precedes_graph_work(self):
+        graph = import_structure('CCO')
+        with patch.object(Chem, 'MolToSmiles',
+                          side_effect=AssertionError('Oversized chemistry reached canonicalization')):
+            result = validate_name_round_trip(graph, 'C' * 513)
+        self.assertEqual(result['status'], 'failed')
+        self.assertTrue(any('limit' in warning.lower() for warning in result['warnings']))
 
     def test_parser_output_cannot_hide_trailing_content_as_a_name(self):
         self.assertEqual(validate_name_round_trip(import_structure('CCO'), 'CCO unexpected-content')['status'], 'failed')

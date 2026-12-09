@@ -1,4 +1,4 @@
-"""Optional disclosed PubChem retrieval; network I/O exists only in the worker.
+"""Optional PubChem retrieval and provider validation confined to one worker.
 
 The application owns consent, single-flight admission and rate limiting. A
 database name is exposed only with an exact supported structure match; this is
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import socket
@@ -25,8 +26,12 @@ PROVIDER = 'PubChem (NCBI/NLM)'
 MAX_SMILES = 16_384
 MAX_INPUT = 65_536
 MAX_OUTPUT = 131_072
+MAX_WORKER_INPUT = 4_200_000
+MAX_WORKER_OUTPUT = 300_000
 MAX_RECORDS = 8
 TIMEOUT_SECONDS = 15
+MEMORY_BYTES = 1024 ** 3
+CPU_SECONDS = 10.0
 WARNINGS = (
     'PubChem may standardize the submitted structure. A different tautomer, charge, isotope, stereochemistry or fragment set is not accepted as a match.',
     'Atom maps are drawing annotations and are excluded from chemical-name identity matching; the drawing is never changed.',
@@ -63,6 +68,73 @@ def _error(code):
     return {'status': ERRORS[code], 'records': [], 'retrievedAt': None, 'errorCode': code}
 
 
+def _sha256(value):
+    return (isinstance(value, str) and len(value) == 64
+            and all(c in '0123456789abcdef' for c in value))
+
+
+def _record_digest(record):
+    encoded = json.dumps(record, sort_keys=True, separators=(',', ':'),
+                         ensure_ascii=True, allow_nan=False).encode('utf-8')
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _worker_limits(value):
+    expected = {'installed': True, 'platform': 'windows', 'mechanism': 'job_object',
+                'scope': 'current_worker_process', 'memory_bytes': MEMORY_BYTES,
+                'cpu_user_time_100ns': int(CPU_SECONDS * 10_000_000),
+                'cpu_seconds': CPU_SECONDS, 'active_process_limit': 1,
+                'memory_metric': 'process_commit_bytes', 'cpu_metric': 'process_user_time',
+                'kill_on_job_close': True, 'handle_inheritable': False,
+                'assigned': True, 'verified': True, 'limit_flags': 0x210A}
+    if not isinstance(value, dict) or value != expected:
+        raise ValueError('Required PubChem worker limits were not verified.')
+    if any(type(value[key]) is not bool for key in (
+            'installed', 'kill_on_job_close', 'handle_inheritable', 'assigned', 'verified')):
+        raise ValueError('Malformed PubChem worker limit receipt.')
+    for key in ('memory_bytes', 'cpu_user_time_100ns', 'active_process_limit', 'limit_flags'):
+        if type(value[key]) is not int:
+            raise ValueError('Malformed numeric PubChem worker limit.')
+    return dict(value)
+
+
+def _match(value, *, graph_hash, response_digest, record_digest):
+    if not isinstance(value, dict) or value.get('status') not in ('matched', 'mismatch', 'failed'):
+        raise ValueError('Invalid worker comparison.')
+    binding = value.get('binding')
+    if (not isinstance(binding, dict)
+            or binding != {'graphHash': graph_hash, 'responseDigest': response_digest,
+                           'recordDigest': record_digest}):
+        raise ValueError('Invalid worker comparison binding.')
+    warnings = value.get('warnings')
+    if (not isinstance(warnings, list) or len(warnings) > 4
+            or any(not isinstance(item, str) or not item or len(item.encode('utf-8')) > 512
+                   or any(unicodedata.category(c).startswith('C') for c in item)
+                   for item in warnings)):
+        raise ValueError('Invalid worker comparison warnings.')
+    if value['status'] == 'failed':
+        if set(value) != {'status', 'warnings', 'binding'}:
+            raise ValueError('Invalid failed worker comparison.')
+        return {'status': 'failed', 'warnings': list(warnings)}
+    if (set(value) != {'status', 'returnedSmiles', 'comparison', 'warnings', 'binding'}
+            or value['comparison'] != 'Full supported molecular graph, including stereo, isotopes, formal charge, radicals and fragments; atom maps excluded'):
+        raise ValueError('Invalid successful worker comparison.')
+    return {'status': value['status'], 'returnedSmiles': _smiles(value['returnedSmiles']),
+            'comparison': value['comparison'], 'warnings': list(warnings)}
+
+
+def _validated_submission(submission):
+    if not isinstance(submission, dict) or set(submission) != {'graph', 'inputIdentity', 'disclosure'}:
+        raise ValueError('Invalid prepared PubChem submission.')
+    try:
+        prepared = prepare_submission(submission['graph'], submission['inputIdentity']['documentRevision'])
+    except (KeyError, TypeError) as error:
+        raise ValueError('Invalid prepared PubChem submission.') from error
+    if prepared != submission:
+        raise ValueError('The prepared PubChem submission changed; review it again.')
+    return prepared
+
+
 def prepare_submission(graph, document_revision):
     """Prepare the exact disclosure locally; does not authorize or send it."""
     from .chemistry import graph_to_mol
@@ -83,39 +155,80 @@ def prepare_submission(graph, document_revision):
     }}
 
 
-def _worker_payload(value):
-    if not isinstance(value, dict) or set(value) != {'status', 'records', 'retrievedAt', 'errorCode'}:
+def _worker_payload(value, graph_hash):
+    keys = {'status', 'records', 'retrievedAt', 'errorCode', 'graphHash',
+            'responseDigest', 'limits'}
+    if (not isinstance(value, dict) or set(value) != keys
+            or value['graphHash'] != graph_hash or not _sha256(graph_hash)):
         raise ValueError('Invalid worker response.')
+    limits = _worker_limits(value['limits'])
     if value['status'] != 'ok':
         code = value['errorCode']
-        if not isinstance(code, str) or code not in ERRORS or value != _error(code):
+        if not isinstance(code, str) or code not in ERRORS:
+            raise ValueError('Invalid worker failure.')
+        expected = {**_error(code), 'graphHash': graph_hash,
+                    'responseDigest': None, 'limits': limits}
+        if value != expected:
             raise ValueError('Invalid worker failure.')
         return value
     records = value['records']
     timestamp = value['retrievedAt']
     if (not isinstance(records, list) or not 1 <= len(records) <= MAX_RECORDS
             or value['errorCode'] is not None or not isinstance(timestamp, str)
-            or len(timestamp) > 40):
+            or len(timestamp) > 40 or not _sha256(value['responseDigest'])):
         raise ValueError('Invalid worker records.')
     parsed = datetime.fromisoformat(timestamp)
     if parsed.tzinfo is None or parsed.utcoffset().total_seconds() != 0:
         raise ValueError('Invalid retrieval timestamp.')
-    return {**value, 'records': [_record(record) for record in records]}
+    checked = []
+    for record in records:
+        if not isinstance(record, dict) or set(record) != {'CID', 'IUPACName', 'SMILES', 'match'}:
+            raise ValueError('Invalid compared provider record.')
+        normalized = _record({key: record[key] for key in ('CID', 'IUPACName', 'SMILES')})
+        checked.append({**normalized, 'match': _match(record['match'], graph_hash=graph_hash,
+                        response_digest=value['responseDigest'],
+                        record_digest=_record_digest(normalized))})
+    return {**value, 'records': checked}
+
+
+def _complete_worker_result(prepared, transport, limits):
+    """Worker-only native comparison bound to the graph and raw response."""
+    graph_hash = prepared['inputIdentity']['graphHash']
+    limits = _worker_limits(limits)
+    if not _sha256(graph_hash) or not isinstance(transport, dict):
+        raise ValueError('Invalid PubChem worker binding.')
+    if transport.get('status') != 'ok':
+        code = transport.get('errorCode')
+        if not isinstance(code, str) or code not in ERRORS or transport != _error(code):
+            raise ValueError('Invalid provider failure.')
+        return {**transport, 'graphHash': graph_hash,
+                'responseDigest': None, 'limits': limits}
+    if (set(transport) != {'status', 'records', 'retrievedAt', 'errorCode', 'responseDigest'}
+            or not _sha256(transport['responseDigest']) or transport['errorCode'] is not None
+            or not isinstance(transport['records'], list)
+            or not 1 <= len(transport['records']) <= MAX_RECORDS):
+        raise ValueError('Invalid provider result.')
+    from .naming import validate_name_round_trip
+    records = []
+    for value in transport['records']:
+        record = _record(value)
+        try:
+            comparison = validate_name_round_trip(copy.deepcopy(prepared['graph']), record['SMILES'])
+        except Exception:
+            comparison = {'status': 'failed', 'warnings': [
+                'The returned structure could not be compared.']}
+        comparison['binding'] = {'graphHash': graph_hash,
+                                 'responseDigest': transport['responseDigest'],
+                                 'recordDigest': _record_digest(record)}
+        records.append({**record, 'match': comparison})
+    return {**transport, 'records': records, 'graphHash': graph_hash, 'limits': limits}
 
 
 def lookup_submission(submission, *, supervisor, cancellation_token):
-    """Run one owned network worker outside the application's chemistry lock."""
-    from .naming import validate_name_round_trip
+    """Run transport and provider chemistry in one owned bounded worker."""
     from .worker_processes import WorkerCancelled, WorkerOutputLimit, WorkerProcessError
     supervisor.check_cancelled(cancellation_token)
-    if not isinstance(submission, dict) or set(submission) != {'graph', 'inputIdentity', 'disclosure'}:
-        raise ValueError('Invalid prepared PubChem submission.')
-    try:
-        prepared = prepare_submission(submission['graph'], submission['inputIdentity']['documentRevision'])
-    except (KeyError, TypeError) as error:
-        raise ValueError('Invalid prepared PubChem submission.') from error
-    if prepared != submission:
-        raise ValueError('The prepared PubChem submission changed; review it again.')
+    prepared = _validated_submission(submission)
     result = {'status': 'failed', 'provider': PROVIDER, 'inputIdentity': prepared['inputIdentity'],
               'name': None, 'nameKind': 'retrieved_database_iupac', 'preferredIUPACName': False,
               'records': [], 'warnings': list(WARNINGS), 'errorCode': None}
@@ -129,14 +242,16 @@ def lookup_submission(submission, *, supervisor, cancellation_token):
         command = [sys.executable, '-m', 'nivram.pubchem', '--worker']
     try:
         response = supervisor.run(command,
-            input_text=json.dumps({'smiles': prepared['disclosure']['submittedSmiles']}),
+            input_text=json.dumps(prepared, ensure_ascii=True, allow_nan=False,
+                                  separators=(',', ':')),
             timeout_seconds=TIMEOUT_SECONDS, cancellation_token=cancellation_token,
-            max_input_bytes=MAX_INPUT, max_stdout_bytes=MAX_OUTPUT, max_stderr_bytes=1024)
+            max_input_bytes=MAX_WORKER_INPUT, max_stdout_bytes=MAX_WORKER_OUTPUT,
+            max_stderr_bytes=1024)
         supervisor.check_cancelled(cancellation_token)
         if (response.returncode != 0 or not isinstance(response.stdout, str)
-                or len(response.stdout.encode('utf-8')) > MAX_OUTPUT):
+                or len(response.stdout.encode('utf-8')) > MAX_WORKER_OUTPUT):
             raise ValueError('Invalid worker output.')
-        data = _worker_payload(json.loads(response.stdout))
+        data = _worker_payload(json.loads(response.stdout), prepared['inputIdentity']['graphHash'])
     except WorkerCancelled:
         raise
     except subprocess.TimeoutExpired:
@@ -150,14 +265,11 @@ def lookup_submission(submission, *, supervisor, cancellation_token):
         return result
     for record in data['records']:
         supervisor.check_cancelled(cancellation_token)
-        try:
-            comparison = validate_name_round_trip(copy.deepcopy(prepared['graph']), record['SMILES'])
-        except Exception:
-            comparison = {'status': 'failed', 'warnings': ['The returned structure could not be compared.']}
         result['records'].append({
             'CID': record['CID'], 'retrievedAt': data['retrievedAt'],
             'submittedSmiles': prepared['disclosure']['submittedSmiles'],
-            'returnedSmiles': record['SMILES'], 'returnedName': record['IUPACName'], 'match': comparison,
+            'returnedSmiles': record['SMILES'], 'returnedName': record['IUPACName'],
+            'match': record['match'],
         })
     supervisor.check_cancelled(cancellation_token)
     if len(result['records']) != 1:
@@ -219,7 +331,8 @@ def _request_smiles(smiles):
         if len(records) > MAX_RECORDS:
             return _error('ambiguous_records')
         return {'status': 'ok', 'records': [_record(record) for record in records],
-                'retrievedAt': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'errorCode': None}
+                'retrievedAt': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                'errorCode': None, 'responseDigest': hashlib.sha256(raw).hexdigest()}
     except HTTPError as error:
         code = error.code
         error.close()
@@ -236,20 +349,31 @@ def _request_smiles(smiles):
 
 
 def worker_main():
-    """Read only the disclosed SMILES; report fixed bounded JSON on stdout."""
+    """Retrieve and compare provider chemistry inside the bounded process."""
+    from .worker_resource_limits import install_worker_limits, ResourceLimitsUnavailable
     code = 0
     try:
-        raw = sys.stdin.buffer.read(MAX_INPUT + 1)
-        if len(raw) > MAX_INPUT:
-            raise ValueError('Input limit.')
-        value = json.loads(raw)
-        if not isinstance(value, dict) or set(value) != {'smiles'}:
-            raise ValueError('Input schema.')
-        result = _request_smiles(_smiles(value['smiles']))
-    except Exception:
-        result, code = _error('invalid_input'), 1
+        limits = _worker_limits(install_worker_limits(
+            memory_bytes=MEMORY_BYTES, cpu_seconds=CPU_SECONDS))
+    except (ResourceLimitsUnavailable, ValueError):
+        result, code = _error('worker_unavailable'), 1
+    else:
+        try:
+            raw = sys.stdin.buffer.read(MAX_WORKER_INPUT + 1)
+            if len(raw) > MAX_WORKER_INPUT:
+                raise ValueError('Input limit.')
+            value = json.loads(raw)
+            prepared = _validated_submission(value)
+        except Exception:
+            result, code = _error('invalid_input'), 1
+        else:
+            try:
+                transport = _request_smiles(prepared['disclosure']['submittedSmiles'])
+                result = _complete_worker_result(prepared, transport, limits)
+            except Exception:
+                result, code = _error('worker_failed'), 1
     encoded = json.dumps(result, ensure_ascii=True, allow_nan=False)
-    if len(encoded.encode('utf-8')) > MAX_OUTPUT:
+    if len(encoded.encode('utf-8')) > MAX_WORKER_OUTPUT:
         encoded, code = json.dumps(_error('response_limit')), 1
     sys.stdout.write(encoded)
     return code
