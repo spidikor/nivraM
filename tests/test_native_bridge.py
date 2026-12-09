@@ -1,4 +1,8 @@
 """Actual pinned pywebview dispatcher/expose checks, without a native UI."""
+import base64
+import hashlib
+from io import BytesIO
+import json
 from pathlib import Path
 import tempfile
 import threading
@@ -6,6 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from PIL import Image
 from webview.util import js_bridge_call
 from webview.window import Window
 from webview.event import Event
@@ -64,7 +69,7 @@ class NativeBridgeTests(unittest.TestCase):
     def test_explicit_public_functions_preserve_dispatch_and_arguments(self):
         window = FakeWindow()
         receipt = expose_desktop_api(window, stub_api())
-        self.assertEqual(receipt, {'status': 'installed', 'applicationMethods': 38,
+        self.assertEqual(receipt, {'status': 'installed', 'applicationMethods': 40,
                                   'fallbackObjectExposed': False})
         self.assertIsNone(window._js_api)
         self.assertEqual(set(window._functions), set(PUBLIC_METHODS))
@@ -78,6 +83,50 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertIn('"called": "inspect_image_bytes"', window.callback)
         self.assertIn('"argumentCount": 4', window.callback)
 
+
+    def test_source_appearance_operations_dispatch_to_desktop_api(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        api = DesktopApi(root / 'profile')
+        for manager in (api._images, api._batch, api._reference_exports,
+                        api._population_exports, api._optical_setup):
+            self.addCleanup(manager.close)
+        token = 'synthetic-session-token'
+        api._server = SimpleNamespace(api_token=token)
+        active = root / 'active.nivram'
+        active.write_bytes(b'active document sentinel')
+        api._path = active
+        destination = root / 'legacy.nivram'
+        window = FakeWindow()
+        window.create_file_dialog = Mock(return_value=str(destination))
+        api._set_window(window)
+        expose_desktop_api(window, api)
+
+        image = BytesIO()
+        Image.new('RGBA', (1, 1), 'white').save(image, 'PNG')
+        raw = image.getvalue()
+        encoded = base64.b64encode(raw).decode('ascii')
+        digest = hashlib.sha256(raw).hexdigest()
+        document = {'schema': 'nivram/1', 'graph': {'atoms': [], 'bonds': []}}
+        for name, arguments, expected in (
+                ('verify_source_raster', [encoded, encoded, digest, [0, 0, 1, 1],
+                                          'opaque-white', token], '"identical": true'),
+                ('save_legacy_copy', [document, token], '"status": "saved"')):
+            with self.subTest(method=name):
+                self.assertIn(name, window._functions)
+                self.assertIs(window._functions[name].__self__, api)
+                window.completed.clear()
+                js_bridge_call(window, name, arguments, name)
+                self.assertTrue(window.completed.wait(2))
+                self.assertIn(expected, window.callback)
+                if name == 'save_legacy_copy':
+                    saved = json.loads(destination.read_bytes())
+                    self.assertEqual(saved['schema'], 'nivram/1')
+                    self.assertEqual(saved['graph'], document['graph'])
+                    self.assertNotIn('sourceAppearance', saved)
+                    self.assertEqual(api._path, active)
+                    self.assertEqual(active.read_bytes(), b'active document sentinel')
 
     def test_fragment_shelf_has_only_named_record_operations(self):
         window = FakeWindow()

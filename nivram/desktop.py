@@ -89,6 +89,7 @@ class DesktopApi:
         self._store.begin_recovery_generation()
         self._appearance.begin_page()
         self._optical_setup.begin_page()
+        self._images.discard_choice()
         self._recovery_page_ready = True
 
     def get_appearance(self):
@@ -163,6 +164,31 @@ class DesktopApi:
                 self._pending_recovery = None
             return result
 
+    def verify_source_raster(self, original, rendered, digest, crop, background, session_token):
+        from .source_raster import verify_source_raster
+        self._authorize_optical_setup(session_token)
+        return verify_source_raster(original, rendered, digest, crop, background)
+
+    def save_legacy_copy(self, document, session_token):
+        import webview
+        self._authorize_optical_setup(session_token)
+        if not isinstance(document, dict) or document.get('schema') != 'nivram/1' or 'sourceAppearance' in document:
+            raise ValueError('A canonical legacy project is required.')
+        with self._lock:
+            paths = self._window.create_file_dialog(webview.FileDialog.SAVE,
+                save_filename='structure-legacy.nivram', file_types=('nivraM projects (*.nivram)',))
+            if not paths:
+                return {'status': 'cancelled'}
+            path = Path(paths if isinstance(paths, str) else paths[0])
+            if path.suffix.lower() != '.nivram':
+                path = path.with_name(path.name + '.nivram')
+            if path.exists() or self._path is not None and path.resolve() == self._path.resolve():
+                return {'status': 'conflict', 'message': 'Choose a new filename for the legacy copy.'}
+            try:
+                return self._store.save(path, document, None)
+            except (SaveConflict, SaveFailure) as exc:
+                return {'status': 'failed', 'message': str(exc)}
+
     def autosave_project(self, document, generation, revision):
         if not getattr(self, '_recovery_page_ready', False):
             raise ValueError('Recovery is not ready for this editor page.')
@@ -234,13 +260,24 @@ class DesktopApi:
         return self._population_exports.save(self._window, kind, payload, session_token,
             getattr(self._server, 'api_token', None), transparent_background)
 
-    def inspect_image(self, job_id):
-        import webview
-        paths = self._window.create_file_dialog(webview.FileDialog.OPEN,
-            allow_multiple=False, file_types=('PNG images (*.png)',))
-        if not paths:
-            return {'status': 'cancelled'}
-        return self._images.inspect(paths[0], job_id)
+    def inspect_image(self, job_id, phase=None, selection_id=None):
+        if phase == 'inspect':
+            return self._images.inspect_chosen(job_id, selection_id)
+        if phase not in (None, 'choose') or selection_id is not None:
+            raise ValueError('Invalid PNG file selection request.')
+
+        def pick():
+            import webview
+            paths = self._window.create_file_dialog(webview.FileDialog.OPEN,
+                allow_multiple=False, file_types=('PNG images (*.png)',))
+            if not paths:
+                return None
+            return paths if isinstance(paths, str) else paths[0]
+
+        choice = self._images.choose_source(job_id, pick)
+        if phase == 'choose' or choice['status'] == 'cancelled':
+            return choice
+        return self._images.inspect_chosen(job_id, choice['selectionId'])
 
     def _authorize_optical_setup(self, session_token):
         expected = getattr(self._server, 'api_token', None)
@@ -523,12 +560,27 @@ def main(argv=None):
                     }
                     raise RuntimeError('Native page/bridge did not become ready within 60 seconds.')
                 while time.monotonic() < deadline:
-                    result = window.evaluate_js("({ready:!!document.querySelector('#engine-version')?.textContent.includes('RDKit'),title:document.title,status:document.querySelector('#request-status')?.textContent,bridge:typeof window.pywebview?.api?.save_project==='function',agent:navigator.userAgent})")
+                    result = window.evaluate_js("""(() => {
+                        const api = window.pywebview?.api;
+                        return {
+                            ready: !!document.querySelector('#engine-version')?.textContent.includes('RDKit'),
+                            title: document.title,
+                            status: document.querySelector('#request-status')?.textContent,
+                            bridge: typeof api?.save_project === 'function',
+                            verifySourceRaster: typeof api?.verify_source_raster === 'function',
+                            saveLegacyCopy: typeof api?.save_legacy_copy === 'function',
+                            agent: navigator.userAgent
+                        };
+                    })()""")
+                    if result:
+                        report['observations'] = result
                     if result and result.get('ready') and result.get('bridge'):
+                        if result.get('verifySourceRaster') is not True or result.get('saveLegacyCopy') is not True:
+                            raise RuntimeError('Native source appearance operations are unavailable.')
                         policy_state = policy.snapshot()
                         if policy_state['status'] != 'installed':
                             raise RuntimeError('Native request protection did not initialize.')
-                        report.update(status='passed', observations=result, network_policy=policy_state)
+                        report.update(status='passed', network_policy=policy_state)
                         break
                     time.sleep(0.2)
                 else:

@@ -85,7 +85,10 @@ def _decode_recovery(data):
     stamp = record['created_ns']
     if isinstance(stamp, bool) or not isinstance(stamp, int) or not 0 < stamp < 10**20:
         raise ValueError('Invalid recovery timestamp.')
-    if isinstance(record['document'], dict) and record['document'].get('schema') != 'nivram/1':
+    recovered = record['document']
+    if isinstance(recovered, dict) and (recovered.get('schema') not in ('nivram/1', 'nivram/2')
+            or recovered.get('schema') == 'nivram/2' and (not isinstance(recovered.get('sourceAppearance'), dict)
+            or recovered['sourceAppearance'].get('version') != 1)):
         raise UnsupportedRecovery('Unsupported recovered project format.')
     record['document'] = validate_project(record['document'])
     return record
@@ -95,9 +98,15 @@ def validate_project(document):
     from .chemistry import graph_to_mol
     from .scene import checked_style
 
-    if not isinstance(document, dict) or document.get('schema') != 'nivram/1':
+    if not isinstance(document, dict) or document.get('schema') not in ('nivram/1', 'nivram/2'):
         raise ValueError('Unsupported nivraM project schema; original file was retained.')
-    if set(document) - {'schema', 'version', 'graph', 'style', 'export', 'analysis'}:
+    calibrated = document['schema'] == 'nivram/2'
+    if calibrated and 'sourceAppearance' not in document:
+        raise ValueError('Unsupported nivraM project schema or missing appearance record; original file was retained.')
+    allowed = {'schema', 'version', 'graph', 'style', 'export', 'analysis'}
+    if calibrated:
+        allowed.add('sourceAppearance')
+    if set(document) - allowed:
         raise ValueError('Unsupported project fields; original file was retained.')
     data = _encode(document)
     if len(data) > MAX_PROJECT_BYTES:
@@ -120,7 +129,16 @@ def validate_project(document):
     padding = math.ceil(width * margin / 100) if mode == 'percent' else math.ceil(margin)
     if width - 2 * padding <= 0:
         raise ValueError('Margins leave no drawable area.')
-    return json.loads(data)
+    result = json.loads(data)
+    if calibrated:
+        from .source_appearance import validate_appearance
+        result['style'] = checked_style(result.get('style'))
+        basis = result['sourceAppearance'].get('basis') if isinstance(result['sourceAppearance'], dict) else None
+        if not isinstance(basis, dict) or not isinstance(basis.get('style'), dict):
+            raise ValueError('Invalid source appearance graph basis.')
+        basis['style'] = checked_style(basis['style'])
+        validate_appearance(result, validate_project)
+    return result
 
 
 def atomic_write(path, data, *, exclusive=False):
