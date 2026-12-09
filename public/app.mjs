@@ -2,6 +2,7 @@ import {mountSourceAppearanceControls} from './modules/source-appearance-control
 import {legacyProjectCopy} from './modules/source-appearance.mjs';
 import {requestImport} from './modules/import-contract.mjs';
 import {requestRender} from './modules/render-contract.mjs';
+import {sameJson} from './modules/property-contract.mjs';
 import {mountComparison} from './modules/comparison.mjs';
 import {mountStereoInspector} from './modules/stereo-inspector.mjs';
 import {insertFragment,assertFragmentRender} from './modules/fragments.mjs';
@@ -14,7 +15,7 @@ import {createDocumentStore,validateProject,prepareRender,cloneData,DEFAULT_STYL
 import {createJobController} from './modules/jobs.mjs';
 import {prepareCleanupPreview} from './modules/cleanup.mjs';
 import {stereoEditNotice} from './modules/bond-edit.mjs';
-import {editAtom,createBond,editBond,placeRing as ringCandidate,deleteEntities,translateAtoms} from './modules/edit-commands.mjs';
+import {editAtom,adjustAtomCharge,createBond,editBond,placeRing as ringCandidate,deleteEntities,translateAtoms} from './modules/edit-commands.mjs';
 import {initializeKeyboardEditor} from './modules/keyboard-edit.mjs';
 import {initializeThemeToggle} from './modules/theme.mjs';
 import {initializeCanvasMenu} from './modules/canvas-menu.mjs';
@@ -189,11 +190,11 @@ async function runDocumentOperation(action,data,{baseProject=snapshot(),job=null
   }
   finally{task.finish();if(activeJob===task){activeJob=null;setBusy(false);gesture.replaceChildren();}}
 }
-async function change(next,{fit:shouldFit=false,record=true,newStyle=style,baseProject=snapshot(),job=null,resetSelection=false,historyGroup=null,rememberView=false,proposedEdit=null,replaceDocument=false}={}){
+async function change(next,{fit:shouldFit=false,record=true,newStyle=style,baseProject=snapshot(),job=null,resetSelection=false,historyGroup=null,rememberView=false,proposedEdit=null,verifyResult=null,replaceDocument=false}={}){
   clearValenceFeedback();
   try{
     const candidate=validateProject({...baseProject,graph:next,style:newStyle});
-    const accepted=await runDocumentOperation('render',{graph:candidate.graph,style:candidate.style},{baseProject:candidate,job,shouldFit,resetSelection,mode:record?'record':'none',historyGroup,rememberView,proposedEdit,replaceDocument});
+    const accepted=await runDocumentOperation('render',{graph:candidate.graph,style:candidate.style},{baseProject:candidate,job,shouldFit,resetSelection,mode:record?'record':'none',historyGroup,rememberView,proposedEdit,verifyResult,replaceDocument});
     if(accepted){const message=stereoEditNotice(baseProject.graph,snapshot().graph);if(message)notify(message,false,11000);}
     return accepted;
   }catch(error){notify(error.message,true);return false;}
@@ -304,7 +305,9 @@ function paintSelection(){
   keyboardEditor?.refresh();
 }
 function setTool(value){elementEntry?.close();cancelDrag();tool=value;for(const b of document.querySelectorAll('[data-tool]')){const active=b.dataset.tool===value;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}
-  const hints={select:'Select atoms, drag a selection rectangle, or drag selected atoms.',atom:`Click an atom to change it to ${element}, or click empty space to add one.`,bond:'Drag from an atom to create a bond. Click a bond to change its type.',ring:'Click empty space, an atom, or a bond to place a ring.',erase:'Click an atom or bond, or drag from empty space to erase atoms on release.'};
+  const hints={select:'Select atoms, drag a selection rectangle, or drag selected atoms.',atom:`Click an atom to change it to ${element}, or click empty space to add one.`,bond:'Drag from an atom to create a bond. Click a bond to change its type.',ring:'Click empty space, an atom, or a bond to place a ring.',erase:'Click an atom or bond, or drag from empty space to erase atoms on release.',
+    'charge-plus':'Click an atom to raise its formal charge by 1. Hover over an atom and press + from any tool.',
+    'charge-minus':'Click an atom to lower its formal charge by 1. Hover over an atom and press − from any tool.'};
   $('tool-hint').textContent=hints[value];svg.style.cursor=value==='select'?'default':'crosshair';
 }
 function setElement(symbol){element=symbol;elementPalette?.refresh();setTool('atom');}
@@ -331,11 +334,31 @@ async function editCommand(build,options={}){
     if(candidate.reason==='already-bonded')notify('Those atoms are already bonded. Select the bond to change its type.');return false;
   }catch(error){notify(error.message,true);return false;}
 }
+function startChargeEdit(atomId,delta){
+  if(busy||drag||!atomId)return false;
+  let candidate;
+  try{candidate=adjustAtomCharge(graph,{atomId,delta});}
+  catch(error){notify(error.message,true);return false;}
+  void editCommand(()=>candidate,{verifyResult:({graph:rendered})=>{
+    if(!sameJson(rendered,candidate.graph))
+      throw new Error('The local engine could not keep this charge without changing other drawing data. The drawing is unchanged.');
+  }});
+  return true;
+}
+function chargeShortcut(event){
+  if(event.key==='+'||event.code==='NumpadAdd'||(event.key==='='&&event.code==='Equal'&&event.shiftKey))return 1;
+  if(event.key==='-'||event.key==='−'||event.code==='NumpadSubtract')return -1;
+  return 0;
+}
 async function deleteSelection(){if(!selected.size&&!selectedBonds.size)return;await editCommand(()=>deleteEntities(graph,{atomIds:[...selected],bondIds:[...selectedBonds]}),{resetSelection:true});}
 async function placeRing(p,atomId,bondId){return editCommand(()=>ringCandidate(graph,{position:p,atomId,bondId,type:$('ring-type').value,makeId:uid}));}
 function rectangleAtoms(p,start){return (scene?.positions||[]).filter(a=>a.x>=Math.min(p.x,start.x)&&a.x<=Math.max(p.x,start.x)&&a.y>=Math.min(p.y,start.y)&&a.y<=Math.max(p.y,start.y)).map(a=>a.id);}
 function cancelDrag(){clearValenceFeedback();drag=null;gesture.replaceChildren();}
 svg.addEventListener('pointerdown',async event=>{
+  if(event.button===0&&!event.altKey&&(tool==='charge-plus'||tool==='charge-minus')){
+    if(!busy&&startChargeEdit(nearestAtom(point(event)),tool==='charge-plus'?1:-1))svg.focus();
+    return;
+  }
   elementEntry?.close();clearValenceFeedback();
   if(busy||event.button===2)return;keyboardEditor?.cancel('Pointer editing cancelled the unfinished bond.');svg.focus();const p=point(event),w=world(p),aid=nearestAtom(p),bid=aid?null:nearestBond(p);
   svg.setPointerCapture(event.pointerId);
@@ -503,7 +526,7 @@ for(const [label,smi] of examples){const b=document.createElement('button');b.te
 $('samples-button').onclick=()=>$('examples-dialog').showModal();$('close-examples').onclick=()=>$('examples-dialog').close();
 $('help-button').onclick=()=>$('about-dialog').showModal();$('close-about').onclick=()=>$('about-dialog').close();
 document.addEventListener('keydown',event=>{
-  if(event.defaultPrevented||event.isComposing)return;
+  if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
   if(event.key==='Escape'){
     if(cleanupPreview||cleanupJob||$('cleanup-dialog').open){event.preventDefault();cancelCleanup();return;}
     if(document.querySelector('dialog[open]')){cancelPending();return;}
@@ -522,6 +545,11 @@ document.addEventListener('keydown',event=>{
   if(event.repeat)return;
   if(event.altKey){elementEntry.close();return;}
   const hit=currentHover();
+  const chargeDelta=chargeShortcut(event);
+  if(chargeDelta){
+    if(hit&&svg.contains(document.elementFromPoint(hit.x,hit.y))&&startChargeEdit(hit.atomId,chargeDelta))event.preventDefault();
+    return;
+  }
   if(!drag&&hit?.atomId&&/^[a-z]$/i.test(event.key)&&elementEntry.input(event.key)){event.preventDefault();return;}
   elementEntry.close();
   if(['1','2','3'].includes(event.key)){

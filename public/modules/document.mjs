@@ -6,6 +6,7 @@ import {applyBondPaint} from './bond-paint.mjs';
 import {validMassUnavailable} from './mass-contract.mjs';
 
 export const PROJECT_SCHEMA='nivram/1';
+export const MIN_FORMAL_CHARGE=-8,MAX_FORMAL_CHARGE=8;
 export const DEFAULT_STYLE=Object.freeze({bondWidth:4.2,labelSize:36,bondSpacing:0.14,labelPadding:0.04,color:true,hashBondStyle:'engine',skeletalCarbons:true});
 export const DEFAULT_EXPORT=Object.freeze({width:2000,marginMode:'percent',margin:2,transparentBackground:false});
 const SVG_NS='http://www.w3.org/2000/svg';
@@ -55,7 +56,7 @@ export function validateProject(input){
     atomsById.add(atom.id);
     if(!isElementSymbol(atom.symbol))throw new Error('Invalid chemical element.');
     for(const axis of ['x','y']){finite(atom[axis],'Atom coordinates');if(Math.abs(atom[axis])>10000)throw new Error('Atom coordinates exceed the supported range.');}
-    for(const [key,lo,hi] of [['charge',-8,8],['isotope',0,400],['explicitHs',0,8],['chiralTag',0,2],['radicals',0,8],['mapNum',0,999999]]){
+    for(const [key,lo,hi] of [['charge',MIN_FORMAL_CHARGE,MAX_FORMAL_CHARGE],['isotope',0,400],['explicitHs',0,8],['chiralTag',0,2],['radicals',0,8],['mapNum',0,999999]]){
       if(atom[key]!==undefined&&(!Number.isInteger(atom[key])||atom[key]<lo||atom[key]>hi))throw new Error(`Invalid atom ${key}.`);
     }
     for(const flag of ['aromatic','noImplicit'])if(atom[flag]!==undefined&&typeof atom[flag]!=='boolean')throw new Error(`Invalid atom ${flag}.`);

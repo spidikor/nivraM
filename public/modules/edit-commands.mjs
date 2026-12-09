@@ -2,7 +2,7 @@
  * Callers still validate/render/commit through the document transaction path.
  * These helpers never commit, select entities, or mutate the input graph.
  */
-import {cloneData} from './document.mjs';
+import {cloneData,MIN_FORMAL_CHARGE,MAX_FORMAL_CHARGE} from './document.mjs';
 import {setBondKind} from './bond-edit.mjs';
 
 const BOND_KINDS=new Set(['1','2','3','wedge','dash']);
@@ -64,6 +64,16 @@ export function editAtom(input,{atomId=null,position:point,symbol:element='C',ma
   const p=position(point),id=identityFactory(graph,makeId)('a');
   graph.atoms.push(atomRecord(p,element,id));
   return result(input,graph,{atomId:id,createdAtomIds:[id]});
+}
+
+export function adjustAtomCharge(input,{atomId,delta}){
+  const graph=candidate(input),atom=atomById(graph,atomId);
+  if(delta!==1&&delta!==-1)throw new Error('Change formal charge by one unit at a time.');
+  const charge=(atom.charge??0)+delta;
+  if(!Number.isInteger(charge)||charge<MIN_FORMAL_CHARGE||charge>MAX_FORMAL_CHARGE)
+    throw new Error(`Formal charge must be an integer from ${MIN_FORMAL_CHARGE} to ${MAX_FORMAL_CHARGE}. The drawing is unchanged.`);
+  atom.charge=charge;
+  return result(input,graph,{atomId});
 }
 
 export function createBond(input,{startAtomId=null,startPosition,endAtomId=null,endPosition,endSymbol='C',kind:value='1',freeAngle=false,makeId}={}){
