@@ -9,7 +9,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from nivram.server import Handler, LocalServer, REJECTION_DRAIN_BYTES
+from nivram.server import (Handler, LocalServer, MAX_ACTIVE_HANDLERS,
+                           REJECTION_DRAIN_BYTES)
 
 
 class ObservedServer(LocalServer):
@@ -19,10 +20,20 @@ class ObservedServer(LocalServer):
 
 
 class ObservedHandler(Handler):
+    def setup(self):
+        super().setup()
+        with self.server.handler_condition:
+            self.server.handlers_started += 1
+            self.server.handlers_active += 1
+            self.server.handler_condition.notify_all()
+
     def finish(self):
         try:
             return super().finish()
         finally:
+            with self.server.handler_condition:
+                self.server.handlers_active -= 1
+                self.server.handler_condition.notify_all()
             self.server.handler_finished.set()
 
     def _send(self, status, payload, *args, **kwargs):
@@ -47,6 +58,9 @@ class AdmissionTests(unittest.TestCase):
         self.server.sent_responses = []
         self.server.posts_seen = 0
         self.server.handler_finished = threading.Event()
+        self.server.handler_condition = threading.Condition()
+        self.server.handlers_started = 0
+        self.server.handlers_active = 0
         self.thread = threading.Thread(target=self.server.serve_forever,
                                        kwargs={'poll_interval': .01}, daemon=True)
         self.thread.start()
@@ -54,6 +68,7 @@ class AdmissionTests(unittest.TestCase):
         self.addCleanup(self.stop_server)
         # create=True also permits running the new regression against the base.
         self.enterContext(patch('nivram.server.REQUEST_BODY_SECONDS', .2, create=True))
+        self.enterContext(patch('nivram.server.REQUEST_HEADERS_SECONDS', .2, create=True))
 
     def stop_server(self):
         for client in self.clients:
@@ -123,6 +138,91 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(status, 404)
                 self.assertEqual(payload['error'], 'Unknown API action.')
         self.assertEqual(self.server.handler_errors, [])
+
+    def test_silent_request_line_has_absolute_deadline(self):
+        client = socket.create_connection(('127.0.0.1', self.server.server_port), timeout=1)
+        self.clients.append(client)
+        started = time.monotonic()
+        self.assertTrue(self.server.handler_finished.wait(.65))
+        self.assertLess(time.monotonic() - started, .65)
+        self.assertEqual(self.server.posts_seen, 0)
+
+    def test_trickled_request_line_cannot_restart_absolute_deadline(self):
+        client = socket.create_connection(('127.0.0.1', self.server.server_port), timeout=1)
+        self.clients.append(client)
+        client.sendall(b'POST /api/unknown HTTP/1.1')
+        stop = threading.Event()
+        def trickle():
+            try:
+                while not stop.wait(.03):
+                    client.sendall(b'x')
+            except OSError:
+                pass
+        sender = threading.Thread(target=trickle, daemon=True)
+        started = time.monotonic()
+        sender.start()
+        try:
+            self.assertTrue(self.server.handler_finished.wait(.65))
+            self.assertLess(time.monotonic() - started, .65)
+            self.assertEqual(self.server.posts_seen, 0)
+        finally:
+            stop.set()
+            sender.join(1)
+            self.assertFalse(sender.is_alive(), 'Owned trickle sender must exit.')
+
+    def test_trickled_header_cannot_restart_absolute_deadline(self):
+        client = socket.create_connection(('127.0.0.1', self.server.server_port), timeout=1)
+        self.clients.append(client)
+        client.sendall(b'POST /api/unknown HTTP/1.1\r\nX-Slow: ')
+        stop = threading.Event()
+        def trickle():
+            try:
+                while not stop.wait(.03):
+                    client.sendall(b'x')
+            except OSError:
+                pass
+        sender = threading.Thread(target=trickle, daemon=True)
+        started = time.monotonic()
+        sender.start()
+        try:
+            self.assertTrue(self.server.handler_finished.wait(.65))
+            self.assertLess(time.monotonic() - started, .65)
+            self.assertEqual(self.server.posts_seen, 0)
+        finally:
+            stop.set()
+            sender.join(1)
+            self.assertFalse(sender.is_alive(), 'Owned trickle sender must exit.')
+
+    def test_handler_cap_rejects_excess_socket_and_recovers(self):
+        holders = []
+        with patch('nivram.server.REQUEST_HEADERS_SECONDS', 5):
+            for _ in range(MAX_ACTIVE_HANDLERS):
+                client = socket.create_connection(('127.0.0.1', self.server.server_port), timeout=1)
+                holders.append(client)
+                self.clients.append(client)
+            with self.server.handler_condition:
+                self.assertTrue(self.server.handler_condition.wait_for(
+                    lambda: self.server.handlers_started == MAX_ACTIVE_HANDLERS, timeout=1))
+
+            excess = socket.create_connection(('127.0.0.1', self.server.server_port), timeout=1)
+            self.clients.append(excess)
+            excess.settimeout(1)
+            try:
+                closed = excess.recv(1)
+            except ConnectionResetError:
+                closed = b''
+            self.assertEqual(closed, b'')
+            with self.server.handler_condition:
+                self.assertEqual(self.server.handlers_started, MAX_ACTIVE_HANDLERS)
+
+            holders[0].close()
+            with self.server.handler_condition:
+                self.assertTrue(self.server.handler_condition.wait_for(
+                    lambda: self.server.handlers_active == MAX_ACTIVE_HANDLERS - 1,
+                    timeout=1))
+            self.assertEqual(self.request()[0], 404)
+            with self.server.handler_condition:
+                self.assertEqual(self.server.handlers_started, MAX_ACTIVE_HANDLERS + 1)
 
     def test_duplicate_or_transfer_coded_framing_is_rejected(self):
         for changes, extras in [
