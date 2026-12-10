@@ -1,6 +1,37 @@
 import unittest,threading,http.client,json
-from unittest.mock import Mock
-from nivram.server import make_server, Handler
+from unittest.mock import Mock, patch
+from nivram.server import make_server, Handler, _public_resource_parts
+
+
+class StaticResourceTests(unittest.TestCase):
+    def test_packaged_resource_routes_remain_available(self):
+        self.assertEqual(_public_resource_parts('/'), ('index.html',))
+        self.assertEqual(_public_resource_parts('/style.css'), ('style.css',))
+        self.assertEqual(_public_resource_parts('/modules/document.mjs'),
+                         ('modules', 'document.mjs'))
+
+    def test_unsafe_windows_routes_are_rejected_before_filesystem_access(self):
+        routes = (
+            '/%5C%5Cexample.invalid%5Cshare%5Cx.js',
+            '/modules%5C..%5Csecret.js',
+            '/C:%5CWindows%5Cx.js',
+            '/%5C%5C%3F%5CC:%5Cx.js',
+            '/%2F%2Fexample.invalid/share/x.js',
+            '/modules/%2E%2E/secret.js',
+            '/modules//document.mjs',
+            '/CON.js',
+            '/file.js%00.css',
+        )
+        for route in routes:
+            with self.subTest(route=route), patch('nivram.server.PUBLIC') as public:
+                handler = object.__new__(Handler)
+                handler.path = route
+                handler._local = Mock(return_value=True)
+                handler._send = Mock(return_value='rejected')
+                self.assertEqual(handler.do_GET(), 'rejected')
+                handler._send.assert_called_once_with(
+                    404, {'error': 'Resource not found.'})
+                self.assertEqual(public.mock_calls, [])
 
 class DisconnectedClientTests(unittest.TestCase):
     def test_disconnect_during_headers_or_body_is_contained(self):
