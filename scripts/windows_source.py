@@ -17,8 +17,8 @@ from check_environment import require_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 READY = 'nivram-source-ready.json'
-# Exact delivered lock bytes, including line endings. Package versions are unchanged.
-WINDOWS_LOCK_SHA256 = '095ca209d4bc98eb266fd999ce8aa181e1a39bb56654ba2176003b51f4f16a91'
+# Exact delivered lock bytes, including line endings.
+WINDOWS_LOCK_SHA256 = '843892443ef8c8f230caf784550c3334ba8bab833e6170f8b854b3d6105fa15c'
 
 
 def ordinary_sha256(path):
