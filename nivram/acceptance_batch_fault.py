@@ -1,7 +1,7 @@
 """Acceptance-only faults after real publication, with bounded observer cleanup.
 
 The bridge case raises after the real manager returns a verified PNG receipt.
-The manifest case raises after the real atomic writer commits its exact bytes,
+The manifest case raises after the real conditional writer commits its exact bytes,
 before the batch manager can acknowledge or verify that manifest publication.
 """
 from __future__ import annotations
@@ -93,30 +93,32 @@ class PublicationFaultObserver:
                     and self.values['faultCount'] == 0)
                 if not target:
                     return self.originals['_manifest'](session, *args, **kwargs)
-                original_atomic = batch_export.atomic_write
+                original_writer = batch_export.conditional_replace_existing
                 target_path = session['manifest']
 
-                def atomic(path, data):
+                def conditional(path, data, expected):
                     if path != target_path or path.parent != self.output or self.values['atomicCommits']:
                         raise AssertionError('The injected manifest writer received an unexpected target.')
-                    original_atomic(path, data)
+                    if expected != session['manifestHash']:
+                        raise AssertionError('The injected manifest writer lost the prior manifest identity.')
+                    committed = original_writer(path, data, expected)
                     actual = _read_owned(self.output, path, MAX_MANIFEST_BYTES)
-                    if actual != data:
-                        raise AssertionError('The real atomic manifest commit could not be observed.')
+                    if actual != data or committed != hashlib.sha256(data).hexdigest():
+                        raise AssertionError('The real conditional manifest commit could not be observed.')
                     self.committed_manifest = bytes(actual)
                     self.values['atomicCommits'] += 1
                     self.values['faultCount'] += 1
                     self.values['committedManifestSha256'] = hashlib.sha256(actual).hexdigest()
                     raise OSError('Synthetic manifest publication acknowledgement unavailable.')
 
-                batch_export.atomic_write = atomic
+                batch_export.conditional_replace_existing = conditional
                 self.values['atomicWriterRestored'] = False
                 try:
                     return self.originals['_manifest'](session, *args, **kwargs)
                 finally:
-                    if batch_export.atomic_write is not atomic:
-                        raise RuntimeError('The observed atomic writer was replaced during acceptance.')
-                    batch_export.atomic_write = original_atomic
+                    if batch_export.conditional_replace_existing is not conditional:
+                        raise RuntimeError('The observed conditional writer was replaced during acceptance.')
+                    batch_export.conditional_replace_existing = original_writer
                     self.values['atomicWriterRestored'] = True
             finally:
                 leave()

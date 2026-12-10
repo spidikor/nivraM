@@ -27,17 +27,17 @@ class TerminalManifestTests(unittest.TestCase):
         self.assertEqual(self.manifest()['status'], 'running')
         self.assertEqual(len(self.service.calls), 3)
         manifest_path = self.destination / self.session['manifestName']
-        original = batch.atomic_write
+        original = batch.conditional_replace_existing
         committed = []
 
-        def lose_final_ack(path, data):
+        def lose_final_ack(path, data, expected):
             self.assertEqual(Path(path), manifest_path)
             self.assertEqual(json.loads(data)['status'], 'completed')
-            original(path, data)
+            original(path, data, expected)
             committed.append(bytes(data))
             raise OSError('injected private path final manifest acknowledgement loss')
 
-        with patch.object(batch, 'atomic_write', lose_final_ack):
+        with patch.object(batch, 'conditional_replace_existing', lose_final_ack):
             stopped = self.manager.finish(self.session['sessionId'])
             self.assertEqual(stopped['status'], 'stopped')
             self.assertIsNotNone(stopped['manifestError'])

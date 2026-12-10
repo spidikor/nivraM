@@ -21,7 +21,8 @@ import threading
 import uuid
 import zlib
 
-from .persistence import MAX_PROJECT_BYTES, atomic_write
+from .conditional_save import conditional_replace_existing
+from .persistence import MAX_PROJECT_BYTES
 from .import_preparation import (ImportPreparationError, ImportPreparationService,
                                  checked_batch_settings)
 from .worker_processes import WorkerCancelled
@@ -408,13 +409,11 @@ class BatchExportManager:
         if first:
             session['manifest'] = _publish_unique(session['directory'], 'nivram-batch-manifest', '.json', data)
         else:
-            # Preserve an externally edited manifest rather than overwriting it.
+            # The protected writer acquires the target before its authoritative
+            # hash check, so a late replacement remains a conflict.
             path = session['manifest']
-            with path.open('rb') as handle:
-                prior = handle.read(MAX_MANIFEST_BYTES + 1)
-            if _hash(prior) != session['manifestHash']:
-                raise OSError('The saved manifest changed outside this session.')
-            atomic_write(path, data)
+            if conditional_replace_existing(path, data, session['manifestHash']) != _hash(data):
+                raise OSError('Manifest commit could not be verified.')
         with session['manifest'].open('rb') as handle:
             saved = handle.read(MAX_MANIFEST_BYTES + 1)
         if saved != data:

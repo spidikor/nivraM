@@ -24,7 +24,18 @@ export function initializeDiagnostics(native){
   };
   save.onclick=async()=>{
     if(!reportId)return;save.disabled=true;
-    try{const result=await native.save_diagnostics(reportId);status.textContent=result.status==='saved'?'The exact reviewed report was saved locally.':'Save cancelled.';}
+    try{
+      const result=await native.save_diagnostics(reportId);
+      const messages={
+        saved:'The exact reviewed report was saved locally.',
+        cancelled:'Save cancelled.',
+        conflict:'The destination changed. Its current file was retained; choose another filename.',
+        unsupported:'Protected saving is unavailable for this destination. Choose a new filename on a local drive.',
+        unconfirmed:'Saving could not be confirmed. Inspect the destination before trying again.',
+        failed:'The report could not be saved. Reopen diagnostics before trying again.'
+      };
+      status.textContent=messages[result.status]||messages.failed;
+    }
     catch{status.textContent='The report could not be saved. Reopen diagnostics before trying again.';}
     finally{save.disabled=!reportId;}
   };

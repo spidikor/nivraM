@@ -113,13 +113,13 @@ class PublicationTests(unittest.TestCase):
 
     def test_manifest_acknowledgement_lost_after_commit_retains_actual_manifest(self):
         batch, first, target = self.first_saved_second_ready()
-        original = batch_module.atomic_write
+        original = batch_module.conditional_replace_existing
         committed = []
-        def lose_acknowledgement(path, data):
-            original(path, data)
+        def lose_acknowledgement(path, data, expected):
+            original(path, data, expected)
             committed.append((path, bytes(data)))
             raise OSError('synthetic manifest acknowledgement lost')
-        with patch.object(batch_module, 'atomic_write', lose_acknowledgement):
+        with patch.object(batch_module, 'conditional_replace_existing', lose_acknowledgement):
             result = self.write(batch, 1)
         self.assertEqual(result['status'], 'exported')
         self.assertIsNotNone(result['manifestError'])
