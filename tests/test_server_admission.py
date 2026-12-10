@@ -6,8 +6,9 @@ import socket
 import threading
 import time
 import unittest
+from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from nivram.server import Handler, LocalServer, REJECTION_DRAIN_BYTES
 
@@ -36,6 +37,153 @@ class ObservedHandler(Handler):
     def do_POST(self):
         self.server.posts_seen += 1
         return super().do_POST()
+
+
+class ConnectionObservedServer(LocalServer):
+    def __init__(self, *args, **kwargs):
+        self.handler_condition = threading.Condition()
+        self.handler_starts = 0
+        self.handler_finishes = 0
+        super().__init__(*args, **kwargs)
+
+    def process_request_thread(self, request, client_address):
+        with self.handler_condition:
+            self.handler_starts += 1
+            self.handler_condition.notify_all()
+        try:
+            return super().process_request_thread(request, client_address)
+        finally:
+            # LocalServer has returned its admission slot before this signal.
+            with self.handler_condition:
+                self.handler_finishes += 1
+                self.handler_condition.notify_all()
+
+
+class ConnectionCapBoundaryTests(unittest.TestCase):
+    def test_excess_connection_closes_without_allocating_handler_thread(self):
+        server = LocalServer.__new__(LocalServer)
+        server._handler_slots = Mock()
+        server._handler_slots.acquire.return_value = False
+        server.shutdown_request = Mock()
+        request, address = Mock(), ('127.0.0.1', 1)
+
+        with patch.object(ThreadingHTTPServer, 'process_request') as allocate_thread:
+            server.process_request(request, address)
+
+        allocate_thread.assert_not_called()
+        server.shutdown_request.assert_called_once_with(request)
+        server._handler_slots.release.assert_not_called()
+
+    def test_admission_slot_returns_when_thread_creation_fails(self):
+        server = LocalServer.__new__(LocalServer)
+        server._handler_slots = Mock()
+        server._handler_slots.acquire.return_value = True
+
+        with patch.object(ThreadingHTTPServer, 'process_request',
+                          side_effect=RuntimeError('synthetic thread failure')):
+            with self.assertRaisesRegex(RuntimeError, 'synthetic thread failure'):
+                server.process_request(Mock(), ('127.0.0.1', 1))
+
+        server._handler_slots.release.assert_called_once_with()
+
+    def test_admission_slot_returns_after_every_handler_exit(self):
+        server = LocalServer.__new__(LocalServer)
+        server._handler_slots = Mock()
+
+        with patch.object(ThreadingHTTPServer, 'process_request_thread',
+                          side_effect=RuntimeError('synthetic handler failure')):
+            with self.assertRaisesRegex(RuntimeError, 'synthetic handler failure'):
+                server.process_request_thread(Mock(), ('127.0.0.1', 1))
+
+        server._handler_slots.release.assert_called_once_with()
+
+
+class HeaderDeadlineTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch('nivram.server.MAX_ACTIVE_CONNECTIONS', 1))
+        self.enterContext(patch('nivram.server.REQUEST_HEADER_SECONDS', .2))
+        self.server = ConnectionObservedServer(('127.0.0.1', 0), Handler)
+        self.server.api_token = 'synthetic-header-deadline-token'
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       kwargs={'poll_interval': .01}, daemon=True)
+        self.thread.start()
+        self.clients = []
+        self.addCleanup(self.stop_server)
+
+    def stop_server(self):
+        for client in self.clients:
+            client.close()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(1)
+        self.assertFalse(self.thread.is_alive(), 'Owned loopback server must exit.')
+
+    def connect(self, data=b''):
+        client = socket.create_connection(('127.0.0.1', self.server.server_port), timeout=1)
+        self.clients.append(client)
+        if data:
+            client.sendall(data)
+        return client
+
+    def wait_for(self, field, count):
+        with self.server.handler_condition:
+            return self.server.handler_condition.wait_for(
+                lambda: getattr(self.server, field) >= count, timeout=1)
+
+    def valid_status(self):
+        with self.server.handler_condition:
+            finished = self.server.handler_finishes
+        client = self.connect(
+            f'GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:{self.server.server_port}'
+            '\r\nConnection: close\r\n\r\n'.encode('ascii'))
+        response = http.client.HTTPResponse(client)
+        response.begin()
+        status = response.status
+        response.read()
+        response.close()
+        self.assertTrue(self.wait_for('handler_finishes', finished + 1))
+        return status
+
+    def test_incomplete_request_line_closes_at_total_deadline_and_releases_slot(self):
+        client = self.connect(b'GET /api/status HTTP/1.1')
+        self.assertTrue(self.wait_for('handler_starts', 1))
+        started = time.monotonic()
+
+        self.assertEqual(client.recv(1), b'')
+        self.assertLess(time.monotonic() - started, .65)
+        self.assertTrue(self.wait_for('handler_finishes', 1))
+        self.assertEqual(self.valid_status(), 200)
+
+    def test_slow_header_trickle_cannot_restart_total_deadline(self):
+        client = self.connect(b'GET /api/status HTTP/1.1\r\nHost: ')
+        self.assertTrue(self.wait_for('handler_starts', 1))
+        stop = threading.Event()
+
+        def trickle():
+            try:
+                while not stop.wait(.025):
+                    client.sendall(b'x')
+            except OSError:
+                pass
+
+        sender = threading.Thread(target=trickle, daemon=True)
+        started = time.monotonic()
+        sender.start()
+        try:
+            self.assertEqual(client.recv(1), b'')
+            self.assertLess(time.monotonic() - started, .65)
+            self.assertTrue(self.wait_for('handler_finishes', 1))
+        finally:
+            stop.set()
+            sender.join(1)
+            self.assertFalse(sender.is_alive(), 'Owned trickle sender must exit.')
+
+    def test_normal_requests_complete_and_release_single_slot(self):
+        self.assertEqual(self.valid_status(), 200)
+        self.assertEqual(self.valid_status(), 200)
+        with self.server.handler_condition:
+            self.assertEqual(self.server.handler_starts, 2)
+            self.assertEqual(self.server.handler_finishes, 2)
 
 
 class AdmissionTests(unittest.TestCase):

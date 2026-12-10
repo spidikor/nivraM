@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, unquote
 import copy
 import hmac
+import io
 import json
 import mimetypes
 import re
@@ -34,8 +35,29 @@ REJECTION_DRAIN_BYTES = 65_536
 REJECTION_DRAIN_SECONDS = .25
 MAX_REQUEST_BODY_BYTES = 4_000_000
 MAX_REQUEST_JSON_DEPTH = 64
+MAX_ACTIVE_CONNECTIONS = 32
+REQUEST_HEADER_SECONDS = 5.0
 REQUEST_BODY_SECONDS = 10.0
 CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+
+class _DeadlineSocketReader(io.RawIOBase):
+    """One-receive raw reader whose timeout shrinks toward an absolute deadline."""
+    def __init__(self, connection):
+        super().__init__()
+        self.connection = connection
+        self.deadline = None
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        if self.deadline is not None:
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('Request header deadline expired.')
+            self.connection.settimeout(remaining)
+        return self.connection.recv_into(buffer)
 
 
 def _check_request_json_depth(body):
@@ -184,6 +206,9 @@ class LocalServer(ThreadingHTTPServer):
         super().server_bind()
 
     def __init__(self, *args, **kwargs):
+        # Admission happens in process_request, before ThreadingMixIn allocates
+        # a handler thread or the HTTP parser waits on unauthenticated input.
+        self._handler_slots = threading.BoundedSemaphore(MAX_ACTIVE_CONNECTIONS)
         self.naming_jobs = NamingJobs()
         self.conformer_jobs = NamingJobs()
         self.coordinate_recovery_jobs = NamingJobs()
@@ -195,6 +220,26 @@ class LocalServer(ThreadingHTTPServer):
         self.population_state_jobs = PopulationStateJobs(self.import_preparation)
         self.worker_shutdown_receipt = None
         super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self._handler_slots.acquire(blocking=False):
+            # No handler thread exists for an over-cap connection. Closing is
+            # the only safe response because its request line is still untrusted.
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            # Thread creation failed, so no process_request_thread finally can
+            # return this admission slot.
+            self._handler_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._handler_slots.release()
 
     def scientific_jobs_status(self):
         return {**self.naming_jobs.snapshot(), 'shutdown': self.worker_shutdown_receipt,
@@ -231,6 +276,54 @@ class LocalServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'nivraM-local'
+    def setup(self):
+        super().setup()
+        # Replace the untouched stdlib input buffer before request parsing. The
+        # writer and connection lifecycle remain owned by StreamRequestHandler.
+        self.rfile.close()
+        self._request_reader = _DeadlineSocketReader(self.connection)
+        self.rfile = io.BufferedReader(self._request_reader)
+        self._header_previous_timeout = None
+        self._header_deadline_expired = False
+    def _begin_header_deadline(self):
+        previous_timeout = self.connection.gettimeout()
+        self._header_previous_timeout = previous_timeout
+        self._header_deadline_expired = False
+        self._request_reader.deadline = time.monotonic() + REQUEST_HEADER_SECONDS
+        try:
+            self.connection.settimeout(REQUEST_HEADER_SECONDS)
+        except BaseException:
+            self._finish_header_deadline()
+            raise
+    def _finish_header_deadline(self):
+        deadline = self._request_reader.deadline
+        if deadline is None:
+            return self._header_deadline_expired
+        self._request_reader.deadline = None
+        self._header_deadline_expired = time.monotonic() >= deadline
+        previous_timeout = self._header_previous_timeout
+        self._header_previous_timeout = None
+        try:
+            self.connection.settimeout(previous_timeout)
+        except (OSError, ValueError):
+            pass
+        if self._header_deadline_expired:
+            self.close_connection = True
+        return self._header_deadline_expired
+    def handle_one_request(self):
+        self._begin_header_deadline()
+        try:
+            return super().handle_one_request()
+        finally:
+            self._finish_header_deadline()
+    def parse_request(self):
+        try:
+            parsed = super().parse_request()
+        finally:
+            expired = self._finish_header_deadline()
+        # EOF caused by deadline shutdown is not an empty end-of-headers marker
+        # and must never dispatch an application method.
+        return parsed and not expired
     def log_message(self, *_):
         pass  # HTTP request logging is disabled.
     def _send(self, status, payload, mime='application/json; charset=utf-8', *, close=False):
