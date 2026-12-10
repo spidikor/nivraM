@@ -87,12 +87,17 @@ class SaveIntegrationTests(unittest.TestCase):
                         self.assertEqual((error.status, error.outcome), (status, outcome))
                         self.assertNotIn('recovery copies are retained', str(error))
 
-    def test_existing_success_verifies_exact_backup_before_staging(self):
+    def test_existing_success_preserves_sibling_and_verifies_unique_backup_before_staging(self):
         expected, old = self.baseline()
+        sibling = self.path.with_suffix('.nivram.bak')
+        sibling.write_bytes(b'UNRELATED')
         real_write = self.model.write
         def write(handle, data):
             self.assertTrue(self.model.protected)
-            self.assertEqual(self.path.with_suffix('.nivram.bak').read_bytes(), old)
+            backups = list(self.root.glob('.nv-project-*.bak'))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_bytes(), old)
+            self.assertEqual(sibling.read_bytes(), b'UNRELATED')
             return real_write(handle, data)
         self.model.write = write
         with patch.object(Path, 'exists', side_effect=AssertionError('exists must not select save mode')):
@@ -101,6 +106,7 @@ class SaveIntegrationTests(unittest.TestCase):
         self.assertEqual(result['disk_hash'], hashlib.sha256(self.path.read_bytes()).hexdigest())
         self.assertEqual(self.model.events.count('writer_open'), 1)
         self.assertEqual(self.model.events.count('commit'), 1)
+        self.assertEqual(sibling.read_bytes(), b'UNRELATED')
 
     def test_vanished_expected_destination_is_never_created(self):
         expected, _ = self.baseline(); self.path.unlink()
@@ -117,15 +123,16 @@ class SaveIntegrationTests(unittest.TestCase):
 
     def test_backup_failure_or_corruption_prevents_target_commit(self):
         expected, old = self.baseline()
-        real_atomic = persistence.atomic_write
+        real_backup = persistence._write_project_backup
         for corrupt in (False, True):
             with self.subTest(corrupt=corrupt):
                 self.model.events.clear()
-                def backup(path, data, **kwargs):
+                def backup(path, data):
                     if not corrupt: raise OSError('private backup path')
-                    real_atomic(path, data, **kwargs)
-                    Path(path).write_bytes(b'corrupt')
-                with patch.object(persistence, 'atomic_write', side_effect=backup):
+                    backup_path = real_backup(path, data)
+                    backup_path.write_bytes(b'corrupt')
+                    return backup_path
+                with patch.object(persistence, '_write_project_backup', side_effect=backup):
                     with self.assertRaises(persistence.SaveFailure) as caught:
                         self.store.save(self.path, project(1500), expected)
                 self.assertEqual((caught.exception.status, caught.exception.outcome), ('failed', 'not_committed'))
@@ -169,6 +176,9 @@ class SaveIntegrationTests(unittest.TestCase):
         self.assertEqual(self.model.events.count('close:target'), 1)
         self.assertIn('rollback', self.model.events); self.assertNotIn('commit', self.model.events)
         self.assertEqual(self.path.read_bytes(), old)
+        backups = list(self.root.glob('.nv-project-*.bak'))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), old)
 
     def test_unacknowledged_commit_can_leave_new_bytes_without_success_or_retry(self):
         expected, old = self.baseline()
@@ -199,12 +209,12 @@ class SaveIntegrationTests(unittest.TestCase):
 
     def test_protected_counterwriter_is_attempted_and_rejected_by_model(self):
         expected, old = self.baseline()
-        real_atomic = persistence.atomic_write
-        def backup(path, data, **kwargs):
+        real_backup = persistence._write_project_backup
+        def backup(path, data):
             with self.assertRaises(PermissionError): self.model.foreign_publish(b'FOREIGN')
             self.assertEqual(self.path.read_bytes(), old)
-            return real_atomic(path, data, **kwargs)
-        with patch.object(persistence, 'atomic_write', side_effect=backup):
+            return real_backup(path, data)
+        with patch.object(persistence, '_write_project_backup', side_effect=backup):
             self.assertEqual(self.store.save(self.path, project(1500), expected)['status'], 'saved')
         self.assertEqual(self.model.events.count('foreign_attempt'), 1)
         self.assertEqual(self.model.events.count('commit'), 1)
