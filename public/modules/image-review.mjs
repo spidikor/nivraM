@@ -293,7 +293,7 @@ export function createImageReview({editor,native,sessionToken='',prepare,render,
           if(committed.graphText===reviewedBinding.graphText&&committed.sourceContextText===reviewedBinding.sourceContextText)continuationBinding=committed;
         }}catch{/* Optional 3D context limits must not turn a committed import into a failure. */}
         resetDestination();if(current===session)current=null;release(session.id);
-        return {name:session.inspection.name,provenance:cloneData(provenance),continuationBinding};
+        return {name:session.inspection.name,provenance:cloneData(document.analysis.imageImport),continuationBinding};
       }catch(error){
         if(current===session&&session.generation===generation){
           // Native preparation only preserves the source; it cannot commit the

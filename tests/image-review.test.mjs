@@ -17,7 +17,7 @@ function fixture({sourceHash=hash,reviewAvailable=true,regionPreviewAvailable=fa
     async inspect_image(id){calls.chooser++;return fault.inspect?fault.inspect(id):{status:'inspected',jobId:id,name:'sample.png',inspection,reviewAvailable,regionPreviewAvailable,sourcePreview:reviewAvailable?'test-source':null,previewLimitation:reviewAvailable?null:'A detail crop is required.'};},
     async inspect_image_bytes(encoded,name,id,token){calls.bytes.push({encoded,name,id,token});return fault.bytes?fault.bytes(id):{status:'inspected',jobId:id,name,inspection,reviewAvailable,regionPreviewAvailable,sourcePreview:reviewAvailable?'test-source':null};},
     async preview_image_components(id,ids){calls.preview.push(ids);return fault.preview?fault.preview(id,ids):candidate(ids);},
-    async prepare_image_import(id,ids,_style,token){calls.prepare.push(ids);calls.tokens.push(token);if(fault.prepare)return fault.prepare(id,ids);const region=calls.regions.at(-1);return {...candidate(ids),provenance:{kind:'png-metadata-component-reconstruction',sourceSha256:sourceHash,selectedComponents:ids,sourceStorage:'local-profile/import-sources',...(token?{reviewedRegion:{kind:'crop',requestId:region.requestId,sourceSha256:sourceHash,sourceWidth:100,sourceHeight:100,rect:region.rect,width:region.rect.width,height:region.rect.height,pngSha256:otherHash,scale:'one-source-pixel-per-image-pixel',metadataCorrespondence:'not established; whole components retained'}}:{})}};},
+    async prepare_image_import(id,ids,_style,token){calls.prepare.push(ids);calls.tokens.push(token);if(fault.prepare)return fault.prepare(id,ids);const region=calls.regions.at(-1);return {...candidate(ids),provenance:{kind:'png-metadata-component-reconstruction',sourceSha256:sourceHash,sourceName:'patient-4821.png',selectedComponents:ids,sourceStorage:'local-profile/import-sources',...(token?{reviewedRegion:{kind:'crop',requestId:region.requestId,sourceSha256:sourceHash,sourceWidth:100,sourceHeight:100,rect:region.rect,width:region.rect.width,height:region.rect.height,pngSha256:otherHash,scale:'one-source-pixel-per-image-pixel',metadataCorrespondence:'not established; whole components retained'}}:{})}};},
     async preview_image_region(id,requestId,rect,mode,ids){calls.regions.push({id,requestId,rect,mode,ids});const result={schemaVersion:1,jobId:id,requestId,sourceSha256:hash,sourceWidth:100,sourceHeight:100,mode,rect:rect||{x:0,y:0,width:100,height:100},width:rect?.width||100,height:rect?.height||100,resampling:mode==='overview'?'nearest-center':'none',pngBase64:'aGVsbG8=',pngSha256:otherHash,navigationOnly:mode==='overview',...(mode==='crop'&&ids.length?{reviewToken:'native_detail_token'}:{})};return fault.region?fault.region(result):result;},
     async cancel_image_region(id,requestId){calls.regionCancel.push({id,requestId});return {status:'cancelled'};},
     async cancel_image_import(id){calls.cancel.push(id);return {status:'cancelled'};}
@@ -66,10 +66,12 @@ test('pasted source replaces only the review draft as one correction and preserv
   assert.deepEqual((await f.review.undoCorrection()).project.graph,graph('a0'));
   assert.equal(f.review.correctionHistory.canUndo,false,'replacement creates exactly one draft history step');
   assert.deepEqual((await f.review.redoCorrection()).project.graph,replacement);
-  await f.review.accept({confirmed:true});
+  const accepted=await f.review.accept({confirmed:true});
   const provenance=f.store.getSnapshot().document.analysis.imageImport;
   assert.equal(provenance.kind,'png-metadata-component-reconstruction');assert.equal(provenance.recognition,undefined);
   assert.equal(provenance.sourceSha256,hash);assert.deepEqual(provenance.selectedComponents,['c1']);
+  for(const field of ['sourceName','sourceStorage']){assert.equal(Object.hasOwn(provenance,field),false);assert.equal(Object.hasOwn(accepted.provenance,field),false);}
+  assert.equal(accepted.name,'sample.png');assert.equal(accepted.provenance.sourceSha256,hash);
   assert.deepEqual(provenance.correction.baselineGraph,graph('a0'));assert.deepEqual(provenance.correction.reviewedGraph,replacement);
   assert.equal(f.calls.open,1);assert.deepEqual(f.store.historyTarget(),f.before.document);f.review.dispose();
 });
