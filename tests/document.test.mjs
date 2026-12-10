@@ -13,6 +13,14 @@ test('alpha projects retain all supported graph values and receive only document
   assert.deepEqual(result.export,{width:2000,marginMode:'percent',margin:2,transparentBackground:false});
   assert.equal(result.style.bondWidth,4.2);assert.equal(result.schema,'nivram/1');
 });
+test('shareable projects omit image source labels but preserve scientific provenance',()=>{
+  const input={...single(),analysis:{notes:['retained'],imageImport:{kind:'png-metadata-component-reconstruction',sourceSha256:'a'.repeat(64),sourceName:'patient-4821.png',sourceStorage:'local-profile/import-sources',selectedComponents:['molecule'],warnings:['Review stereo against source.']}}};
+  const result=validateProject(input),stored=createDocumentStore(input).getSnapshot().document;
+  assert.equal(input.analysis.imageImport.sourceName,'patient-4821.png','validation does not mutate caller-owned input');
+  for(const project of [result,stored])for(const field of ['sourceName','sourceStorage'])assert.equal(Object.hasOwn(project.analysis.imageImport,field),false);
+  assert.equal(result.analysis.imageImport.sourceSha256,'a'.repeat(64));
+  assert.deepEqual(result.analysis,{notes:['retained'],imageImport:{kind:'png-metadata-component-reconstruction',sourceSha256:'a'.repeat(64),selectedComponents:['molecule'],warnings:['Review stereo against source.']}});
+});
 test('unsupported project versions and unknown chemistry are rejected instead of discarded',()=>{
   assert.throws(()=>validateProject({...single(),schema:'nivram/2'}),/version.*not supported/);
   const project=single();project.graph.atoms[0].unsupportedStereo='unknown';

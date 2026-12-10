@@ -77,6 +77,12 @@ export function validateProject(input){
   if(project.export!==undefined)known(project.export,Object.keys(DEFAULT_EXPORT),'export settings');
   const options={...DEFAULT_EXPORT,...(project.export??{})};validateOptions(options);
   if(project.analysis!==undefined&&!Array.isArray(project.analysis)&&!plain(project.analysis))throw new Error('Analysis references must be a JSON object or array.');
+  // Native image labels are useful during review but are not scientific
+  // provenance and must not follow a project into a shareable artifact.
+  if(plain(project.analysis)&&plain(project.analysis.imageImport)){
+    delete project.analysis.imageImport.sourceName;
+    delete project.analysis.imageImport.sourceStorage;
+  }
   return {...project,version:project.version??'0.2.0-dev.1',style,export:options};
 }
 
