@@ -25,6 +25,11 @@ from .population_jobs import PopulationJobs, PopulationJobError, MAX_TRANSPORT_B
 from .population_state import PopulationStateJobs, PopulationStateError
 
 PUBLIC = Path(__file__).resolve().parent.parent / 'public'
+WINDOWS_DEVICE_NAMES = frozenset({
+    'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$',
+    *(f'COM{number}' for number in (*range(1, 10), '¹', '²', '³')),
+    *(f'LPT{number}' for number in (*range(1, 10), '¹', '²', '³')),
+})
 LOCK = threading.RLock()
 MAX_NAMING_JOBS = 2
 MAX_JOB_RECORDS = 256
@@ -36,6 +41,22 @@ MAX_REQUEST_BODY_BYTES = 4_000_000
 MAX_REQUEST_JSON_DEPTH = 64
 REQUEST_BODY_SECONDS = 10.0
 CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+
+def _public_resource_parts(route):
+    """Admit one normalized POSIX URL path without touching the filesystem."""
+    if route == '/':
+        return ('index.html',)
+    if not route.startswith('/') or route.startswith('//'):
+        return None
+    parts = route[1:].split('/')
+    for part in parts:
+        device_stem = part.split('.', 1)[0].rstrip(' ').upper()
+        if (not part or part in ('.', '..') or '\x00' in part or '\\' in part
+                or ':' in part or part.endswith((' ', '.'))
+                or device_stem in WINDOWS_DEVICE_NAMES):
+            return None
+    return tuple(parts)
 
 
 def _check_request_json_depth(body):
@@ -345,8 +366,10 @@ class Handler(BaseHTTPRequestHandler):
         if route=='/api/physiology':
             from .populations import load_physiology_presets
             return self._send(200,load_physiology_presets())
-        route='/index.html' if route=='/' else route
-        path=(PUBLIC / route.lstrip('/')).resolve()
+        resource_parts=_public_resource_parts(route)
+        if resource_parts is None:
+            return self._send(404,{'error':'Resource not found.'})
+        path=PUBLIC.joinpath(*resource_parts).resolve()
         if not path.is_relative_to(PUBLIC) or not path.is_file() or path.suffix not in ('.html','.mjs','.js','.css','.json','.svg'):
             return self._send(404,{'error':'Resource not found.'})
         content=path.read_bytes()
