@@ -205,7 +205,9 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(result['status'], 'saved')
         self.assertEqual(self.store.open(self.path)['document'], project(1600))
         self.assertEqual(competitor.read_bytes(), competing)
-        self.assertEqual(self.path.with_suffix('.nivram.bak').read_bytes(), old)
+        backups = list(self.root.glob('.nv-project-*.bak'))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), old)
 
     def test_replace_failure_retains_original_and_cleans_temporary(self):
         receipt = self.store.save(self.path, project())

@@ -1046,6 +1046,7 @@ def run_child(report_path, profile, scenario='full'):
                 actual = evaluate('window.nivramDocument.getSnapshot().document')
                 if saved['document'] != actual:
                     raise AssertionError('Native Save As readback differs from the active project.')
+                backup_paths = set(fixtures.glob('.nv-project-*.bak'))
                 check('native-save-as-and-disk-readback', unicode_and_spaces=True, **selection)
                 evaluate("""(() => {
                     document.getElementById('bond-width').value='2.5';
@@ -1057,7 +1058,8 @@ def run_child(report_path, profile, scenario='full'):
                 updated = api._store.open(project_path)
                 if updated['document']['style']['bondWidth'] != 2.5 or updated['document']['graph'] != saved['document']['graph']:
                     raise AssertionError('Native save-to-existing did not preserve the intended content.')
-                if api._store.open(project_path.with_suffix('.nivram.bak'))['document'] != saved['document']:
+                new_backups = set(fixtures.glob('.nv-project-*.bak')) - backup_paths
+                if len(new_backups) != 1 or api._store.open(new_backups.pop())['document'] != saved['document']:
                     raise AssertionError('The durable previous project was not preserved in its backup.')
                 check('native-save-existing-preserves-graph')
                 choice = choose(project_path)

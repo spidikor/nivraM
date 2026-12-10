@@ -151,6 +151,25 @@ def atomic_write(path, data, *, exclusive=False):
             os.unlink(temporary)
 
 
+def _write_project_backup(destination, data):
+    """Write prior project bytes to a fresh, exclusively reserved sibling."""
+    destination = Path(destination)
+    descriptor, name = tempfile.mkstemp(prefix='.nv-project-', suffix='.bak',
+                                        dir=destination.parent)
+    backup = Path(name)
+    try:
+        stream = os.fdopen(descriptor, 'wb')
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with stream:
+        if stream.write(data) != len(data):
+            raise OSError('Incomplete backup write.')
+        stream.flush()
+        os.fsync(stream.fileno())
+    return backup
+
+
 class ProjectStore:
     def __init__(self, recovery_dir, history_limit=10):
         self.recovery_dir = Path(recovery_dir)
@@ -178,8 +197,7 @@ class ProjectStore:
         with self._save_lock:
             if expected_disk_hash is not None:
                 def retain_backup(old):
-                    backup = path.with_suffix(path.suffix + '.bak')
-                    atomic_write(backup, old)
+                    backup = _write_project_backup(path, old)
                     if _read_bounded(backup, MAX_PROJECT_BYTES) != old:
                         raise OSError('Backup verification failed.')
 

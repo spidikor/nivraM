@@ -238,6 +238,9 @@ def run(*, evaluate, poll, choose, check, stage, report, profile, api, downloads
         require(api._path == path, 'save_destination_not_adopted')
         return after, data, digest
 
+    def project_backups():
+        return {path.name: path.read_bytes() for path in root.glob('.nv-project-*.bak')}
+
     def observed_save(path, document, expected_disk_hash=None):
         mode['calls'] += 1
         store_idle.clear()
@@ -288,7 +291,8 @@ def run(*, evaluate, poll, choose, check, stage, report, profile, api, downloads
                 click('edit-rotate-cw'); current = state(current['snapshot']['revision'] + 1)
                 perform('save-project', 'saved')
                 current, update_bytes, _ = saved(working, current)
-                require(working.with_suffix('.nivram.bak').read_bytes() == first_bytes, 'save_backup_mismatch')
+                backups = project_backups()
+                require(len(backups) == 1 and first_bytes in backups.values(), 'save_backup_mismatch')
                 facts.update(conditionalUpdateExact=True, backupExact=True)
                 check('native-save-confirmed-update', actualWindowsConditionalSave=True, exactBackup=True)
 
@@ -311,7 +315,9 @@ def run(*, evaluate, poll, choose, check, stage, report, profile, api, downloads
                 foreign_bytes = json.dumps(foreign, ensure_ascii=False, allow_nan=False).encode('utf-8')
                 require(foreign != current['snapshot']['document'], 'save_foreign_not_distinct')
                 with competitor.open('xb') as stream: stream.write(foreign_bytes)
-                backup = working.with_suffix('.nivram.bak').read_bytes()
+                backup = project_backups()
+                require(len(backup) == 2 and first_bytes in backup.values() and update_bytes in backup.values(),
+                    'save_pending_backup_mismatch')
                 writer_result = []
                 entered.clear(); release.clear(); mode['value'] = 'conflict'
                 def replace():
@@ -329,7 +335,7 @@ def run(*, evaluate, poll, choose, check, stage, report, profile, api, downloads
                 require(not writer.is_alive() and writer_result == ['replaced'], 'save_counterwriter_not_confirmed')
                 mode['value'] = None
                 require(working.read_bytes() == foreign_bytes and not competitor.exists(), 'save_overwrote_newer_bytes')
-                require(working.with_suffix('.nivram.bak').read_bytes() == backup, 'save_conflict_changed_backup')
+                require(project_backups() == backup, 'save_conflict_changed_backup')
                 unsaved(current)
                 message = evaluate("document.getElementById('toast').textContent")
                 require('newer version' in message and 'Save As' in message, 'save_conflict_guidance')
