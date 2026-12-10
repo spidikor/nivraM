@@ -14,6 +14,7 @@ import zlib
 
 from PIL import Image
 
+from nivram import conditional_save
 from nivram.batch_export import BatchExportManager, _decode_png, _publish_unique
 from nivram.chemistry import export_mol, import_structure
 from nivram.scene import DEFAULT_STYLE
@@ -269,7 +270,7 @@ class BatchExportTests(unittest.TestCase):
         batch = self.begin([self.source, self.source])
         self.prepare(batch)
         before = (self.destination / batch['manifestName']).read_bytes()
-        with patch('nivram.batch_export.atomic_write', side_effect=OSError('disk unavailable')):
+        with patch('nivram.batch_export.conditional_replace_existing', side_effect=OSError('disk unavailable')):
             result = self.write(batch)
         self.assertEqual(result['status'], 'exported')
         self.assertIsNotNone(result['manifestError'])
@@ -285,6 +286,21 @@ class BatchExportTests(unittest.TestCase):
         path.write_bytes(b'user replacement')
         self.prepare(batch)
         self.assertEqual(path.read_bytes(), b'user replacement')
+        self.assertEqual(self.manager.finish(batch['sessionId'])['status'], 'stopped')
+
+    def test_manifest_replacement_at_conditional_writer_is_retained(self):
+        batch = self.begin()
+        path = self.destination / batch['manifestName']
+        expected = self.manager._session['manifestHash']
+        foreign = b'late user replacement'
+        def replace_then_conflict(actual_path, _data, actual_expected):
+            self.assertEqual((Path(actual_path), actual_expected), (path, expected))
+            path.write_bytes(foreign)
+            raise conditional_save.SaveConflict('synthetic late replacement')
+        with patch('nivram.batch_export.conditional_replace_existing', side_effect=replace_then_conflict):
+            result = self.prepare(batch)
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertEqual(path.read_bytes(), foreign)
         self.assertEqual(self.manager.finish(batch['sessionId'])['status'], 'stopped')
 
     def test_cancel_preserves_success_and_rejects_late_render_or_write(self):

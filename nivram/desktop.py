@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
@@ -207,6 +208,7 @@ class DesktopApi:
 
     def save_diagnostics(self, report_id):
         import webview
+        from . import conditional_save as conditional
         from .persistence import atomic_write
         with self._lock:
             if self._diagnostic_pending is None or self._diagnostic_pending[0] != report_id:
@@ -219,11 +221,49 @@ class DesktopApi:
             destination = Path(paths if isinstance(paths, str) else paths[0])
             if destination.suffix.lower() != '.json':
                 destination = destination.with_name(destination.name + '.json')
-            if destination.exists() and not self._window.create_confirmation_dialog('Replace report?', f'Replace {destination.name}?'):
+            try:
+                conditional._path(destination)
+            except conditional.SaveUnsupported:
+                return {'status': 'unsupported'}
+            try:
+                with destination.open('rb') as handle:
+                    prior = handle.read(conditional.MAX_BYTES + 1)
+            except FileNotFoundError:
+                expected = None
+            except OSError:
+                return {'status': 'failed'}
+            else:
+                if len(prior) > conditional.MAX_BYTES:
+                    return {'status': 'unsupported'}
+                expected = hashlib.sha256(prior).hexdigest()
+            if expected is not None and not self._window.create_confirmation_dialog(
+                    'Replace report?', f'Replace {destination.name}?'):
                 return {'status': 'cancelled'}
-            atomic_write(destination, data)
-            if destination.read_bytes() != data:
-                raise OSError('Report readback did not match the reviewed bytes.')
+            digest = hashlib.sha256(data).hexdigest()
+            try:
+                if expected is None:
+                    conditional.exclusive_write_new(destination,
+                        lambda checked: atomic_write(checked, data, exclusive=True))
+                elif conditional.conditional_replace_existing(destination, data, expected) != digest:
+                    return {'status': 'unconfirmed'}
+            except (FileExistsError, conditional.SaveConflict):
+                return {'status': 'conflict'}
+            except conditional.SaveUnsupported:
+                return {'status': 'unsupported'}
+            except conditional.SaveError as error:
+                if (isinstance(error, conditional.SaveOutcomeUnknown) or error.outcome != 'not_committed'
+                        or error.cleanup_errors or error.operation == 'CloseHandle'):
+                    return {'status': 'unconfirmed'}
+                return {'status': 'failed'}
+            except OSError:
+                return {'status': 'unconfirmed'}
+            try:
+                with destination.open('rb') as handle:
+                    saved = handle.read(conditional.MAX_BYTES + 1)
+            except OSError:
+                return {'status': 'unconfirmed'}
+            if saved != data:
+                return {'status': 'unconfirmed'}
         return {'status': 'saved'}
 
     def save_reference_export(self, kind, payload, session_token, transparent_background=False):

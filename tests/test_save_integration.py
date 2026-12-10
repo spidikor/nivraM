@@ -102,6 +102,37 @@ class SaveIntegrationTests(unittest.TestCase):
         self.assertEqual(self.model.events.count('writer_open'), 1)
         self.assertEqual(self.model.events.count('commit'), 1)
 
+    def test_generated_export_replacement_checks_expected_bytes_without_backup(self):
+        expected, _old = self.baseline()
+        data = b'generated export bytes'
+        digest = adapter.conditional_replace_existing(
+            r'C:\Users\tester\reviewed.json', data, expected, _api=self.model)
+        self.assertEqual(digest, hashlib.sha256(data).hexdigest())
+        self.assertEqual(self.path.read_bytes(), data)
+        self.assertEqual(self.model.events.count('writer_open'), 1)
+        self.assertEqual(self.model.events.count('commit'), 1)
+        self.assertFalse(self.path.with_suffix('.nivram.bak').exists())
+
+    def test_exclusive_publication_keeps_checked_ancestors_open_through_callback(self):
+        events = []
+        class AncestorModel:
+            def check_drive(inner, root): events.append(('drive', root))
+            def open_directory(inner, path): events.append(('open', path)); return path
+            def check_directory(inner, handle, path): events.append(('checked', path))
+            def check_volume(inner, handle): events.append(('volume', handle))
+            def close(inner, handle): events.append(('close', handle))
+        def publish(path):
+            self.assertEqual(path, r'C:\Users\tester\reviewed.json')
+            self.assertTrue(any(kind == 'checked' for kind, _value in events))
+            self.assertFalse(any(kind == 'close' for kind, _value in events))
+            events.append(('publish', path))
+            return 'published'
+        self.assertEqual(adapter.exclusive_write_new(
+            r'C:\Users\tester\reviewed.json', publish, _api=AncestorModel()), 'published')
+        publish_index = events.index(('publish', r'C:\Users\tester\reviewed.json'))
+        self.assertTrue(all(index > publish_index for index, event in enumerate(events)
+                            if event[0] == 'close'))
+
     def test_vanished_expected_destination_is_never_created(self):
         expected, _ = self.baseline(); self.path.unlink()
         with patch.object(persistence, 'atomic_write', side_effect=AssertionError('implicit create')):

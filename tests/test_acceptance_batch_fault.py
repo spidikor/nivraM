@@ -60,9 +60,9 @@ class PublicationFaultTests(unittest.TestCase):
 
     def test_uncertain_manifest_retains_real_atomic_commit_and_distinct_terminal_memory(self):
         self.ready('manifest-uncertain')
-        original_atomic = batch_export.atomic_write
+        original_writer = batch_export.conditional_replace_existing
         result = self.write()
-        self.assertIs(batch_export.atomic_write, original_atomic)
+        self.assertIs(batch_export.conditional_replace_existing, original_writer)
         self.assertEqual(result['status'], 'exported')
         self.assertEqual(result['manifestError'], MANIFEST_ERROR)
         receipt = self.manager.cancel(self.batch['sessionId'])
@@ -94,11 +94,12 @@ class PublicationFaultTests(unittest.TestCase):
 
     def test_failure_before_atomic_commit_is_not_reported_as_injected_commit(self):
         self.ready('manifest-uncertain')
-        original = batch_export.atomic_write
-        with patch.object(batch_export, 'atomic_write', side_effect=PermissionError('synthetic denial')) as failing:
+        original = batch_export.conditional_replace_existing
+        with patch.object(batch_export, 'conditional_replace_existing',
+                          side_effect=PermissionError('synthetic denial')) as failing:
             self.write()
-            self.assertIs(batch_export.atomic_write, failing)
-        self.assertIs(batch_export.atomic_write, original)
+            self.assertIs(batch_export.conditional_replace_existing, failing)
+        self.assertIs(batch_export.conditional_replace_existing, original)
         self.manager.cancel(self.batch['sessionId'])
         self.assertEqual(self.fault.snapshot()['atomicCommits'], 0)
         self.assertEqual(self.fault.snapshot()['faultCount'], 0)

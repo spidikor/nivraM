@@ -1,5 +1,6 @@
 """Pure activation metadata and exact reviewed-report persistence; no native UI."""
 import copy
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -106,8 +107,12 @@ class ReviewedActivationSaveTests(unittest.TestCase):
         self.assertEqual(reviewed['referenceExports'], {'status': 'observing', **observation()})
         value['events'][0]['trusted'] = False
         result['data']['referenceExports']['events'][0]['format'] = 'PRIVATE'
-        with patch.dict(sys.modules, {'webview': SimpleNamespace(FileDialog=SimpleNamespace(SAVE='save'))}):
+        def checked_publish(path, publish):
+            return publish(path)
+        with patch.dict(sys.modules, {'webview': SimpleNamespace(FileDialog=SimpleNamespace(SAVE='save'))}), \
+             patch('nivram.conditional_save.exclusive_write_new', side_effect=checked_publish) as writer:
             self.assertEqual(self.api.save_diagnostics(result['reportId']), {'status': 'saved'})
+        writer.assert_called_once()
         self.assertEqual(self.destination.read_bytes(), cached)
         self.assertEqual(json.loads(self.destination.read_bytes()), reviewed)
         self.assertNotIn(b'PRIVATE', cached)
@@ -123,6 +128,50 @@ class ReviewedActivationSaveTests(unittest.TestCase):
                 self.api.save_diagnostics(old['reportId'])
         self.api._window.create_file_dialog.assert_not_called()
         self.assertFalse(self.destination.exists())
+
+    def test_existing_report_replacement_after_confirmation_is_retained_as_conflict(self):
+        from nivram import conditional_save
+        result = self.api.diagnostics(observation())
+        self.destination.write_bytes(b'REVIEWED OLD REPORT')
+        expected = hashlib.sha256(self.destination.read_bytes()).hexdigest()
+        def confirm(*_args):
+            self.destination.write_bytes(b'FOREIGN REPLACEMENT')
+            return True
+        self.api._window.create_confirmation_dialog.side_effect = confirm
+        def reject_replacement(path, data, actual_expected):
+            self.assertEqual(actual_expected, expected)
+            self.assertEqual(Path(path).read_bytes(), b'FOREIGN REPLACEMENT')
+            raise conditional_save.SaveConflict('synthetic conflict')
+        with patch.dict(sys.modules, {'webview': SimpleNamespace(FileDialog=SimpleNamespace(SAVE='save'))}), \
+             patch('nivram.conditional_save.conditional_replace_existing', side_effect=reject_replacement):
+            self.assertEqual(self.api.save_diagnostics(result['reportId']), {'status': 'conflict'})
+        self.assertEqual(self.destination.read_bytes(), b'FOREIGN REPLACEMENT')
+
+    def test_creator_after_absence_check_is_retained_as_conflict(self):
+        result = self.api.diagnostics(observation())
+        def concurrent_creator(path, publish):
+            Path(path).write_bytes(b'FOREIGN NEW FILE')
+            return publish(path)
+        with patch.dict(sys.modules, {'webview': SimpleNamespace(FileDialog=SimpleNamespace(SAVE='save'))}), \
+             patch('nivram.conditional_save.exclusive_write_new', side_effect=concurrent_creator):
+            self.assertEqual(self.api.save_diagnostics(result['reportId']), {'status': 'conflict'})
+        self.assertEqual(self.destination.read_bytes(), b'FOREIGN NEW FILE')
+        self.api._window.create_confirmation_dialog.assert_not_called()
+
+    def test_existing_reviewed_report_still_saves_exact_cached_bytes(self):
+        result = self.api.diagnostics(observation())
+        cached = self.api._diagnostic_pending[1]
+        old = b'OLD REPORT'
+        self.destination.write_bytes(old)
+        def replace(path, data, expected):
+            self.assertEqual(expected, hashlib.sha256(old).hexdigest())
+            Path(path).write_bytes(data)
+            return hashlib.sha256(data).hexdigest()
+        with patch.dict(sys.modules, {'webview': SimpleNamespace(FileDialog=SimpleNamespace(SAVE='save'))}), \
+             patch('nivram.conditional_save.conditional_replace_existing', side_effect=replace):
+            self.assertEqual(self.api.save_diagnostics(result['reportId']), {'status': 'saved'})
+        self.assertEqual(self.destination.read_bytes(), cached)
+        self.api._window.create_confirmation_dialog.assert_called_once()
 
 
 if __name__ == '__main__':

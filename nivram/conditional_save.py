@@ -1,8 +1,9 @@
-"""Unpromoted Windows conditional-save candidate; import performs no native I/O.
+"""Protected Windows publication primitives; import performs no native I/O.
 
-Only existing, local fixed-NTFS, non-reparse, single-link files are supported.
-No fallback or retry exists. The caller owns project validation, durable backup,
-post-commit pathname verification, and UI handling. See candidate-review.md.
+Existing replacements support ordinary single-link files; new publications use
+an exclusive caller while ordinary ancestors stay held. Both require local fixed
+NTFS and non-reparse ancestors. No fallback or retry exists. The caller owns any
+required backup, final pathname verification, and UI handling.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from pathlib import PureWindowsPath
 
 MAX_BYTES = 4_000_000
 TRANSACTION_TIMEOUT_MS = 10_000
+_NO_BACKUP = object()
 
 
 class SaveError(OSError):
@@ -73,19 +75,27 @@ def _failure(operation, code):
 
 
 def conditional_write_existing(path, data, expected_sha256, backup, *, _api=None):
-    """Commit bytes conditionally; return their digest only after clean closure.
+    """Conditionally commit bytes after durably backing up the protected target."""
+    return _conditional_replace_existing(path, data, expected_sha256, backup, _api=_api)
 
-    backup(old_bytes) must durably preserve those exact bytes before returning.
-    It is trusted application code, invoked once while the target is protected,
-    only after the expected hash matches. Its exception aborts this save.
-    _api is a private pure-test seam, not an application-selected backend.
+
+def conditional_replace_existing(path, data, expected_sha256, *, _api=None):
+    """Conditionally replace the exact reviewed bytes without an application backup.
+
+    This is for generated exports whose prior bytes do not require retention. The
+    target and every ordinary ancestor remain protected through transactional
+    publication. _api is a private pure-test seam, not a selected backend.
     """
+    return _conditional_replace_existing(path, data, expected_sha256, _NO_BACKUP, _api=_api)
+
+
+def _conditional_replace_existing(path, data, expected_sha256, backup, *, _api=None):
     path = _path(path)
     if type(data) is not bytes or len(data) > MAX_BYTES:
         raise ValueError("Save bytes must be immutable and at most 4,000,000 bytes.")
     if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
         raise ValueError("An expected SHA-256 from a prior open/save is required.")
-    if not callable(backup):
+    if backup is not _NO_BACKUP and not callable(backup):
         raise TypeError("A durable backup callback is required.")
     api = _api if _api is not None else _Win32()
     parents, transaction, target = [], None, None
@@ -113,7 +123,8 @@ def conditional_write_existing(path, data, expected_sha256, backup, *, _api=None
             raise SaveConflict("Destination is oversized; choose Save As.")
         if hashlib.sha256(old).hexdigest() != expected_sha256:
             raise SaveConflict("Destination changed on disk; choose Save As or reopen it.")
-        backup(old)
+        if backup is not _NO_BACKUP:
+            backup(old)
         api.write(target, data)
         if api.read(target, MAX_BYTES) != data:
             raise SaveError("Transactional readback does not match the complete save bytes.")
@@ -152,6 +163,51 @@ def conditional_write_existing(path, data, expected_sha256, backup, *, _api=None
             raise primary
         raise SaveError("Save preparation failed; the transaction was not committed.") from primary
     return hashlib.sha256(data).hexdigest()
+
+
+def exclusive_write_new(path, publish, *, _api=None):
+    """Run an exclusive publisher while verified ordinary ancestors stay held.
+
+    publish(checked_path) must refuse replacement of the final entry. Its return
+    value is forwarded only after every held handle closes cleanly.
+    """
+    path = _path(path)
+    if not callable(publish):
+        raise TypeError("An exclusive publication callback is required.")
+    api = _api if _api is not None else _Win32()
+    parents, primary, cleanup = [], None, []
+    publication_started = published = False
+    result = None
+
+    def close(handle):
+        try:
+            api.close(handle)
+        except BaseException as exc:
+            cleanup.append(exc)
+
+    try:
+        api.check_drive(path[:3])
+        for parent in reversed(PureWindowsPath(path).parents):
+            handle = api.open_directory(str(parent))
+            parents.append(handle)
+            api.check_directory(handle, str(parent))
+        api.check_volume(parents[-1])
+        publication_started = True
+        result = publish(path)
+        published = True
+    except BaseException as exc:
+        primary = exc
+    finally:
+        for handle in reversed(parents):
+            close(handle)
+
+    if cleanup:
+        outcome = "committed" if published else ("unknown" if publication_started else "not_committed")
+        raise SaveError("Exclusive publication cleanup was not fully acknowledged.",
+                        outcome=outcome, cleanup_errors=cleanup) from primary
+    if primary is not None:
+        raise primary
+    return result
 
 
 class _Win32:
