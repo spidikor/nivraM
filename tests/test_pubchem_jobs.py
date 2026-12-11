@@ -29,7 +29,9 @@ class PubChemJobTests(unittest.TestCase):
         return self.jobs.prepare({'graph': {'atoms': [], 'bonds': []}, 'documentRevision': revision})
 
     def request(self, proposal):
-        return {'proposalId': proposal['proposalId'], 'consent': True, 'disclosureVersion': 1}
+        authorization = self.jobs.authorize(proposal['proposalId'])
+        return {'proposalId': proposal['proposalId'],
+                'consentReceipt': authorization['consentReceipt'], 'disclosureVersion': 1}
 
     def test_prepare_is_local_detached_and_contains_exact_review(self):
         source = {'graph': {'atoms': [{'id': 1}], 'bonds': []}, 'documentRevision': 3}
@@ -46,11 +48,12 @@ class PubChemJobTests(unittest.TestCase):
         self.assertEqual(sent['inputIdentity']['smiles'], 'CCO')
         self.assertEqual(sent['graph']['atoms'], [{'id': 1}])
 
-    def test_explicit_consent_and_current_disclosure_are_required_before_network(self):
+    def test_native_consent_receipt_and_current_disclosure_are_required_before_network(self):
         proposal = self.proposal()
         valid = self.request(proposal)
         invalid = [{}, {'proposalId': proposal['proposalId']},
-                   dict(valid, consent=False), dict(valid, consent=1),
+                   {'proposalId': proposal['proposalId'], 'consent': True, 'disclosureVersion': 1},
+                   dict(valid, consentReceipt='0' * 64), dict(valid, consentReceipt=True),
                    dict(valid, disclosureVersion=True), dict(valid, disclosureVersion=2),
                    dict(valid, endpoint='https://example.invalid'),
                    dict(valid, proposalId='unknown')]
@@ -61,26 +64,43 @@ class PubChemJobTests(unittest.TestCase):
         self.jobs.lookup(valid)
         self.lookup.assert_called_once()
 
+    def test_native_authorization_rechecks_pending_proposal_and_replaces_old_receipt(self):
+        proposal = self.proposal()
+        self.jobs.require_native_authorization(proposal['proposalId'])
+        first = self.jobs.authorize(proposal['proposalId'])
+        second = self.jobs.authorize(proposal['proposalId'])
+        self.assertNotEqual(first['consentReceipt'], second['consentReceipt'])
+        with self.assertRaises(PubChemJobError):
+            self.jobs.lookup({'proposalId': proposal['proposalId'],
+                'consentReceipt': first['consentReceipt'], 'disclosureVersion': 1})
+        self.lookup.assert_not_called()
+        self.jobs.lookup({'proposalId': proposal['proposalId'],
+            'consentReceipt': second['consentReceipt'], 'disclosureVersion': 1})
+        self.lookup.assert_called_once()
+
     def test_proposal_is_one_use_even_when_provider_fails(self):
         self.lookup.side_effect = RuntimeError('private transport details')
         proposal = self.proposal()
+        request = self.request(proposal)
         with self.assertRaises(RuntimeError):
-            self.jobs.lookup(self.request(proposal))
+            self.jobs.lookup(request)
         self.now += 2
         with self.assertRaises(PubChemJobError):
-            self.jobs.lookup(self.request(proposal))
+            self.jobs.lookup(request)
         self.assertEqual(self.lookup.call_count, 1)
         self.assertEqual(self.jobs.snapshot()['activeJobs'], 0)
 
     def test_expired_proposals_and_cancelled_proposals_never_dispatch(self):
         proposal = self.proposal()
+        request = self.request(proposal)
         self.now += 121
         with self.assertRaises(PubChemJobError):
-            self.jobs.lookup(self.request(proposal))
+            self.jobs.lookup(request)
         proposal = self.proposal()
+        request = self.request(proposal)
         self.assertEqual(self.jobs.cancel({'proposalId': proposal['proposalId']})['status'], 'cancelled')
         with self.assertRaises(PubChemJobError):
-            self.jobs.lookup(self.request(proposal))
+            self.jobs.lookup(request)
         self.lookup.assert_not_called()
 
     def test_queue_is_bounded_and_minimum_interval_prevents_bursts(self):
@@ -104,8 +124,9 @@ class PubChemJobTests(unittest.TestCase):
             return {'status': 'matched', 'name': 'late'}
         self.lookup.side_effect = pending
         proposal = self.proposal()
+        request = self.request(proposal)
         def run():
-            try: outcomes.append(self.jobs.lookup(self.request(proposal)))
+            try: outcomes.append(self.jobs.lookup(request))
             except WorkerCancelled: outcomes.append('cancelled')
         thread = threading.Thread(target=run)
         thread.start()
@@ -125,8 +146,9 @@ class PubChemJobTests(unittest.TestCase):
 
     def test_close_revokes_proposals_and_rejects_new_work(self):
         proposal = self.proposal()
+        request = self.request(proposal)
         self.jobs.close()
-        for action in (lambda: self.proposal(), lambda: self.jobs.lookup(self.request(proposal))):
+        for action in (lambda: self.proposal(), lambda: self.jobs.lookup(request)):
             with self.assertRaises(PubChemJobError): action()
         self.lookup.assert_not_called()
         snapshot = self.jobs.snapshot()
@@ -140,6 +162,9 @@ class PubChemJobTests(unittest.TestCase):
                 jobs = PubChemJobs(self.supervisor, prepare=prepared, lookup=self.lookup,
                                    clock=lambda: self.now)
                 proposal = jobs.prepare({'graph': {}, 'documentRevision': 3})
+                authorization = jobs.authorize(proposal['proposalId'])
+                request = {'proposalId': proposal['proposalId'],
+                    'consentReceipt': authorization['consentReceipt'], 'disclosureVersion': 1}
                 reached, release = threading.Event(), threading.Event()
                 original_lock = jobs._lock
                 class CompletionGate:
@@ -155,7 +180,7 @@ class PubChemJobTests(unittest.TestCase):
                 jobs._lock = CompletionGate()
                 outcomes = []
                 def run():
-                    try: outcomes.append(jobs.lookup(self.request(proposal)))
+                    try: outcomes.append(jobs.lookup(request))
                     except WorkerCancelled: outcomes.append('cancelled')
                 thread = threading.Thread(target=run, name='completion-race')
                 thread.start()

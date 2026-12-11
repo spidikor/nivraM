@@ -350,7 +350,6 @@ class Handler(BaseHTTPRequestHandler):
         if not path.is_relative_to(PUBLIC) or not path.is_file() or path.suffix not in ('.html','.mjs','.js','.css','.json','.svg'):
             return self._send(404,{'error':'Resource not found.'})
         content=path.read_bytes()
-        if path.name=='index.html':content=content.replace(b'__TOKEN__',self.server.api_token.encode())
         mime={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml'}[path.suffix]
         return self._send(200,content,mime)
     def do_POST(self):
@@ -560,3 +559,13 @@ def make_server(port=0):
             server.naming_runtime_ready.set()
     threading.Thread(target=configure_naming,name='nivraM-name-verifier-check',daemon=True).start()
     return server
+
+
+def editor_launch_url(server):
+    """Return the native launch URL; its fragment is never sent in an HTTP GET."""
+    token = getattr(server, 'api_token', None)
+    port = getattr(server, 'server_port', None)
+    if (not isinstance(token, str) or re.fullmatch(r'[A-Za-z0-9_-]{43}', token) is None
+            or type(port) is not int or not 1 <= port <= 65535):
+        raise ValueError('A live local server with a fresh session token is required.')
+    return f'http://127.0.0.1:{port}/#nivram-session={token}'

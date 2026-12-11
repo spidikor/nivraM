@@ -39,11 +39,21 @@ function acceptedResult(value,review){
   if(value.status==='matched')require(value.records.length===1&&value.records[0].match.status==='matched'&&value.records[0].returnedName===value.name);
   return value;
 }
+function nativeAuthorization(value,review){
+  require(object(value)&&value.status==='authorized'&&value.proposalId===review.proposalId
+    &&ID.test(value.consentReceipt)&&value.disclosureVersion===1);
+  return {proposalId:value.proposalId,consentReceipt:value.consentReceipt,disclosureVersion:1};
+}
 
-export function mountPubChem({editor,dom=document,fetcher=globalThis.fetch,initialCloseReview=false}={}){
+export function mountPubChem({editor,dom=document,fetcher=globalThis.fetch,authorize=null,initialCloseReview=false}={}){
   const find=id=>dom.getElementById(id),button=find('pubchem-lookup'),cancelButton=find('pubchem-cancel');
   const dialog=find('pubchem-dialog'),send=find('pubchem-send'),result=find('pubchem-result'),details=find('pubchem-details');
   const token=dom.querySelector('meta[name="nivram-token"]').content;
+  const authorizeNative=authorize??((proposalId,sessionToken)=>{
+    const operation=globalThis.window?.pywebview?.api?.authorize_pubchem;
+    if(typeof operation!=='function')throw new Error('Native PubChem confirmation is unavailable.');
+    return operation(proposalId,sessionToken);
+  });
   for(const id of ['pubchem-smiles','pubchem-endpoint'])find(id).style.overflowWrap='anywhere';
   details.style.whiteSpace='pre-wrap';details.style.overflowWrap='anywhere';
   let active=null,stopped=false,closeReview=initialCloseReview,lastRevision=editor.getSnapshot().revision;
@@ -123,10 +133,24 @@ export function mountPubChem({editor,dom=document,fetcher=globalThis.fetch,initi
   async function lookup(){
     const op=active;if(!op||!current(op)||op.phase!=='review')return;
     if(op.review.expiresAt<=Date.now()){cancel('Review expired. No PubChem lookup was sent. Start a new review.');return;}
+    op.phase='authorizing';buttons();
+    let authorization;
+    try{
+      const value=await authorizeNative(op.review.proposalId,token);
+      if(!current(op))return;
+      if(value?.status==='cancelled'){
+        op.phase='review';find('pubchem-review-status').textContent='Native confirmation was cancelled. Nothing was sent.';buttons();return;
+      }
+      authorization=nativeAuthorization(value,op.review);
+    }catch{
+      if(current(op)){op.phase='review';find('pubchem-review-status').textContent='Native confirmation is required before anything can be sent.';buttons();}
+      return;
+    }
+    if(!current(op))return;
     op.phase='lookup';clearTimeout(op.expiry);closeDialog();buttons();
     result.textContent='Looking up the reviewed structure in PubChem. You can continue editing.';details.textContent='';
     try{
-      const value=await request(op,'lookup',{proposalId:op.review.proposalId,consent:true,disclosureVersion:1});
+      const value=await request(op,'lookup',authorization);
       if(!current(op))return;
       const accepted=acceptedResult(value,op.review);
       if(accepted.status==='matched'){

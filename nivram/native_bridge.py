@@ -21,6 +21,7 @@ PUBLIC_METHODS = (
     'open_project', 'accept_open', 'save_project', 'autosave_project', 'recovery_context',
     'list_recovery', 'recovery_inventory', 'recover_project', 'accept_recovery',
     'diagnostics', 'save_diagnostics', 'save_reference_export', 'save_population_export',
+    'authorize_pubchem',
     'inspect_image', 'inspect_image_bytes', 'cancel_image_import', 'preview_image_components',
     'preview_image_region', 'cancel_image_region', 'recognize_image', 'preview_image_draft',
     'begin_optical_setup', 'choose_optical_setup_file', 'save_optical_setup', 'cancel_optical_setup',

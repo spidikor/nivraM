@@ -11,6 +11,13 @@ async function drawing(page,smiles='CCO'){
 async function naming(page){const details=page.locator('#calculate-name').locator('xpath=ancestor::details');if(!await details.evaluate(el=>el.open))await details.locator('summary').click();}
 async function fixture(t,{lookup=null,prepareGate=null,clock=false}={}){
   const page=await productionEditor(t),calls=[],proposals=new Map(),pending=new Set();let sequence=0;
+  await page.addInitScript(()=>{
+    window.pubchemNativeAuthorizations=[];
+    window.pywebview={api:{authorize_pubchem:async(proposalId,token)=>{
+      window.pubchemNativeAuthorizations.push({proposalId,token});
+      return {status:'authorized',proposalId,consentReceipt:'c'.repeat(64),disclosureVersion:1};
+    }}};
+  });
   const clockStart=Date.UTC(2030,0,1);
   if(clock)await page.clock.install({time:clockStart});
   await page.route('**/api/pubchem/*',async route=>{
@@ -30,6 +37,7 @@ async function fixture(t,{lookup=null,prepareGate=null,clock=false}={}){
     }else if(action==='cancel')result={status:'cancelled'};
     else if(action==='lookup'){
       const proposal=proposals.get(body.proposalId);assert.ok(proposal,'Lookup must bind a prepared proposal.');
+      assert.match(body.consentReceipt,/^[0-9a-f]{64}$/);assert.equal(body.disclosureVersion,1);
       result={status:'matched',name:'ethanol',nameKind:'retrieved_database_iupac',preferredIUPACName:false,inputIdentity:proposal.inputIdentity,
         provider:'PubChem (NCBI/NLM)',warnings:[],errorCode:null,records:[{CID:702,retrievedAt:'2026-09-22T00:00:00Z',submittedSmiles:'CCO',returnedSmiles:'CCO',returnedName:'ethanol',match:{status:'matched',comparison:'Exact submitted structure comparison.',warnings:[]}}]};
       if(lookup)result=await lookup(result,body);
@@ -78,6 +86,18 @@ test('PubChem stays off by default and review cancellation sends no lookup', {ti
   assert.deepEqual(await state(page),before);
 });
 
+test('PubChem native confirmation cancellation sends no lookup', {timeout:60000},async t=>{
+  const {page,calls}=await fixture(t),before=await state(page);
+  await page.evaluate(()=>{window.pywebview.api.authorize_pubchem=async()=>({status:'cancelled'});});
+  await page.locator('#pubchem-lookup').click();await waitForReview(page);
+  await page.locator('#pubchem-send').click();
+  await page.waitForFunction(()=>/native confirmation was cancelled/i.test(document.getElementById('pubchem-review-status').textContent));
+  assert.equal(actions(calls,'lookup').length,0);
+  assert.equal(await page.locator('#pubchem-dialog').evaluate(element=>element.open),true);
+  assert.equal(await page.locator('#pubchem-send').isDisabled(),false);
+  assert.deepEqual(await state(page),before);
+});
+
 test('PubChem explicit consent submits exactly one bound request and treats provider text as text', {timeout:60000},async t=>{
   const dangerous='<img src=x onerror="window.pubchemInjected=true">',gate=deferred(),entered=deferred();
   const {page,calls}=await fixture(t,{lookup:async result=>{entered.resolve();await gate.promise;return {...result,name:dangerous};}});
@@ -85,7 +105,8 @@ test('PubChem explicit consent submits exactly one bound request and treats prov
   await page.locator('#pubchem-lookup').click();await page.waitForFunction(()=>!document.getElementById('pubchem-send').disabled);
   await page.locator('#pubchem-send').click();await entered.promise;
   assert.equal(await page.locator('#pubchem-lookup').isDisabled(),true);
-  assert.deepEqual(actions(calls,'lookup').map(row=>row.body),[{proposalId:'1'.padStart(64,'0'),consent:true,disclosureVersion:1}]);
+  assert.deepEqual(actions(calls,'lookup').map(row=>row.body),[{proposalId:'1'.padStart(64,'0'),consentReceipt:'c'.repeat(64),disclosureVersion:1}]);
+  assert.deepEqual(await page.evaluate(()=>window.pubchemNativeAuthorizations.map(({proposalId})=>proposalId)),['1'.padStart(64,'0')]);
   assert.ok(calls.every(row=>typeof row.token==='string'&&row.token.length>0));
   gate.resolve();await page.waitForFunction(text=>document.getElementById('pubchem-result').textContent===text,dangerous);
   assert.equal(await page.locator('#pubchem-result img').count(),0);
@@ -261,8 +282,8 @@ test('PubChem timer: lookup times out at 25 seconds, revokes consent, and ignore
     assert.equal(await page.locator('#pubchem-result').innerText(),'ethanol');
     assert.doesNotMatch(await page.locator('#pubchem-details').innerText(),/LATE TIMED OUT NAME/);
     assert.deepEqual(actions(calls,'lookup').map(row=>row.body),[
-      {proposalId:'1'.padStart(64,'0'),consent:true,disclosureVersion:1},
-      {proposalId:'2'.padStart(64,'0'),consent:true,disclosureVersion:1},
+      {proposalId:'1'.padStart(64,'0'),consentReceipt:'c'.repeat(64),disclosureVersion:1},
+      {proposalId:'2'.padStart(64,'0'),consentReceipt:'c'.repeat(64),disclosureVersion:1},
     ]);
     assert.equal(actions(calls,'cancel').length,1);assert.deepEqual(await state(page),before);
   }finally{await finishTimerFixture(current,gate);}

@@ -394,7 +394,7 @@ def run_child(report_path, profile, scenario='full'):
     import webview
     from nivram import __version__
     from nivram.desktop import DesktopApi, InstanceLock
-    from nivram.server import make_server
+    from nivram.server import editor_launch_url, make_server
     from nivram.webview_policy import attach_policy
     from nivram.webview_cleanup import ManagedWebViewSession
 
@@ -568,7 +568,8 @@ def run_child(report_path, profile, scenario='full'):
         server.desktop_mode = True
         thread = threading.Thread(target=server.serve_forever, daemon=True, name='acceptance-loopback')
         thread.start()
-        url = f'http://127.0.0.1:{server.server_port}/'
+        origin = f'http://127.0.0.1:{server.server_port}/'
+        launch_url = editor_launch_url(server)
         api = DesktopApi(profile, preparation_service=server.import_preparation)
         api._server = server
         if scenario in ('recovery-producer', 'recovery-restart', 'recovery', 'recovery-errors', 'save', 'editor-contract', 'pointer', 'elements', 'resize', 'editing', 'batch-png', 'batch-selection-cancel', 'batch-midjob-cancel', 'batch-close', 'batch-freeze', 'batch-uncertain', 'batch-uncertain-close'):
@@ -598,14 +599,14 @@ def run_child(report_path, profile, scenario='full'):
             else 'synthetic batch publication uncertainty' if scenario == 'batch-uncertain'
             else 'synthetic batch settings freeze' if scenario == 'batch-freeze'
             else 'synthetic batch mid-job cancellation' if scenario == 'batch-midjob-cancel' else 'synthetic ethanol') + ')',
-            url=url, js_api=None, width=1280, height=800, min_size=(800, 600),
+            url=launch_url, js_api=None, width=1280, height=800, min_size=(800, 600),
             hidden=False, background_color='#FFFFFF')
         from .native_bridge import expose_desktop_api
         report['native_bridge'] = expose_desktop_api(window, api)
         api._set_window(window)
-        policy = attach_policy(window, url)
+        policy = attach_policy(window, origin)
         from .webview_downloads import attach_downloads
-        downloads = attach_downloads(window, url)
+        downloads = attach_downloads(window, origin)
         api._downloads = downloads
         session.attach(window)
 

@@ -1,6 +1,6 @@
 import unittest,threading,http.client,json
 from unittest.mock import Mock
-from nivram.server import make_server, Handler
+from nivram.server import editor_launch_url, make_server, Handler
 
 class DisconnectedClientTests(unittest.TestCase):
     def test_disconnect_during_headers_or_body_is_contained(self):
@@ -41,14 +41,21 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status,422);self.assertNotIn('diagnostic',json.loads(body))
 
     def test_root_and_csp(self):
-        status,headers,body=self.request();self.assertEqual(status,200)
-        self.assertIn(b'nivraM',body);self.assertNotIn(b'__TOKEN__',body)
+        status,headers,body=self.request(extra={'X-Nivram-Token':'attacker-known'});self.assertEqual(status,200)
+        self.assertIn(b'nivraM',body);self.assertIn(b'__TOKEN__',body)
+        self.assertNotIn(self.server.api_token.encode('ascii'),body)
         self.assertIn("connect-src 'self'",headers['Content-Security-Policy'])
+        status,_,index=self.request('/index.html',extra={'X-Nivram-Token':'attacker-known'});self.assertEqual(status,200)
+        self.assertEqual(index,body);self.assertNotIn(self.server.api_token.encode('ascii'),index)
+        launch=editor_launch_url(self.server)
+        self.assertEqual(launch.split('#',1)[0],f'http://127.0.0.1:{self.port}/')
+        self.assertEqual(launch.split('=',1)[1],self.server.api_token)
     def test_import(self):
         status,_,body=self.request('/api/import','POST',{'source':'CCO'})
         self.assertEqual(status,200);self.assertEqual(len(json.loads(body)['graph']['atoms']),3)
     def test_missing_token(self):
         self.assertEqual(self.request('/api/import','POST',{'source':'CCO'},{'X-Nivram-Token':''})[0],403)
+        self.assertEqual(self.request('/api/import','POST',{'source':'CCO'},{'X-Nivram-Token':'__TOKEN__'})[0],403)
     def test_foreign_origin(self):
         self.assertEqual(self.request('/api/import','POST',{'source':'CCO'},{'Origin':'https://example.invalid'})[0],403)
     def test_foreign_host(self):

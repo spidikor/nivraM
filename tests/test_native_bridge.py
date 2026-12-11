@@ -64,7 +64,7 @@ class NativeBridgeTests(unittest.TestCase):
     def test_explicit_public_functions_preserve_dispatch_and_arguments(self):
         window = FakeWindow()
         receipt = expose_desktop_api(window, stub_api())
-        self.assertEqual(receipt, {'status': 'installed', 'applicationMethods': 38,
+        self.assertEqual(receipt, {'status': 'installed', 'applicationMethods': len(PUBLIC_METHODS),
                                   'fallbackObjectExposed': False})
         self.assertIsNone(window._js_api)
         self.assertEqual(set(window._functions), set(PUBLIC_METHODS))
@@ -77,6 +77,32 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertTrue(window.completed.wait(2))
         self.assertIn('"called": "inspect_image_bytes"', window.callback)
         self.assertIn('"argumentCount": 4', window.callback)
+
+    def test_pubchem_receipt_requires_session_and_native_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = DesktopApi(directory)
+            for owner in (api._images, api._batch, api._reference_exports, api._population_exports):
+                self.addCleanup(owner.close)
+            jobs = Mock()
+            jobs.authorize.return_value = {'status': 'authorized', 'proposalId': 'a' * 64,
+                'consentReceipt': 'b' * 64, 'disclosureVersion': 1}
+            api._server = SimpleNamespace(api_token='synthetic-correct-token', pubchem_jobs=jobs)
+            window = FakeWindow()
+            window.create_confirmation_dialog = Mock(return_value=False)
+            api._window = window
+            for token in (None, '', 'wrong', '\u2603', 'x' * 129, 42):
+                with self.subTest(token=token), self.assertRaises(PermissionError):
+                    api.authorize_pubchem('a' * 64, token)
+            jobs.require_native_authorization.assert_not_called()
+            window.create_confirmation_dialog.assert_not_called()
+            self.assertEqual(api.authorize_pubchem('a' * 64, 'synthetic-correct-token'),
+                             {'status': 'cancelled'})
+            jobs.require_native_authorization.assert_called_once_with('a' * 64)
+            jobs.authorize.assert_not_called()
+            window.create_confirmation_dialog.return_value = True
+            self.assertEqual(api.authorize_pubchem('a' * 64, 'synthetic-correct-token'),
+                             jobs.authorize.return_value)
+            jobs.authorize.assert_called_once_with('a' * 64)
 
 
     def test_fragment_shelf_has_only_named_record_operations(self):

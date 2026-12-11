@@ -7,6 +7,7 @@ preferences or reusable grants. The server's existing supervisor owns workers.
 from __future__ import annotations
 
 import copy
+import hmac
 import re
 import secrets
 import threading
@@ -55,6 +56,20 @@ class PubChemJobs:
             raise PubChemJobError(422, 'Provide the identifier of the reviewed PubChem request.')
         return data['proposalId']
 
+    @staticmethod
+    def _identifier(value):
+        if not isinstance(value, str) or not PROPOSAL_ID.fullmatch(value):
+            raise PubChemJobError(422, 'Provide the identifier of the reviewed PubChem request.')
+        return value
+
+    def _pending_proposal(self, identifier):
+        self._require_open()
+        self._purge()
+        proposal = self._pending.get(identifier)
+        if proposal is None:
+            raise PubChemJobError(409, 'This lookup review expired, was cancelled or was already used. Review it again.', 'expired')
+        return proposal
+
     def prepare(self, data):
         if (not isinstance(data, dict) or set(data) != {'graph', 'documentRevision'}
                 or not isinstance(data['graph'], dict)
@@ -84,16 +99,32 @@ class PubChemJobs:
                 'inputIdentity': copy.deepcopy(submission['inputIdentity']),
                 'disclosure': copy.deepcopy(submission['disclosure'])}
 
-    def lookup(self, data):
-        identifier = self._proposal_id(data, {'proposalId', 'consent', 'disclosureVersion'})
-        if data['consent'] is not True or type(data['disclosureVersion']) is not int or data['disclosureVersion'] != 1:
-            raise PubChemJobError(422, 'Explicit consent to the current PubChem disclosure is required.')
+    def require_native_authorization(self, proposal_id):
+        identifier = self._identifier(proposal_id)
         with self._lock:
-            self._require_open()
-            self._purge()
-            proposal = self._pending.get(identifier)
-            if proposal is None:
-                raise PubChemJobError(409, 'This lookup review expired, was cancelled or was already used. Review it again.', 'expired')
+            self._pending_proposal(identifier)
+
+    def authorize(self, proposal_id):
+        identifier = self._identifier(proposal_id)
+        with self._lock:
+            proposal = self._pending_proposal(identifier)
+            receipt = secrets.token_hex(32)
+            proposal['consentReceipt'] = receipt
+        return {'status': 'authorized', 'proposalId': identifier,
+                'consentReceipt': receipt, 'disclosureVersion': 1}
+
+    def lookup(self, data):
+        identifier = self._proposal_id(data, {'proposalId', 'consentReceipt', 'disclosureVersion'})
+        receipt = data['consentReceipt']
+        if (not isinstance(receipt, str) or not PROPOSAL_ID.fullmatch(receipt)
+                or type(data['disclosureVersion']) is not int or data['disclosureVersion'] != 1):
+            raise PubChemJobError(422, 'Fresh native consent to the current PubChem disclosure is required.')
+        with self._lock:
+            proposal = self._pending_proposal(identifier)
+            expected = proposal.get('consentReceipt')
+            if (not isinstance(expected, str)
+                    or not hmac.compare_digest(receipt, expected)):
+                raise PubChemJobError(403, 'Confirm this reviewed request in the native editor before sending it.')
             if self._active or (self._last_start is not None
                                 and self._clock() - self._last_start < MIN_REQUEST_INTERVAL):
                 raise PubChemJobError(429, 'Wait for the current lookup to finish before sending another.', 'busy')
@@ -140,7 +171,7 @@ class PubChemJobs:
     def snapshot(self):
         with self._lock:
             self._purge()
-            return {'provider': 'PubChem', 'consent': 'required_per_request',
+            return {'provider': 'PubChem', 'consent': 'native_confirmation_per_request',
                     'acceptingRequests': not self._closed,
                     'pendingReviews': len(self._pending), 'activeJobs': len(self._active),
                     'maximumActiveJobs': 1, 'maximumPendingReviews': MAX_PROPOSALS}
