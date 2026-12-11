@@ -43,6 +43,9 @@ class PubChemServerTests(unittest.TestCase):
         self.assertEqual(status, 200, proposal)
         return proposal
 
+    def authorize(self, proposal):
+        return self.server.pubchem_jobs.authorize(proposal['proposalId'])
+
     def test_offline_start_and_prepare_never_contact_provider(self):
         before = copy.deepcopy(self.graph)
         status, data = self.request('/api/status')
@@ -54,16 +57,19 @@ class PubChemServerTests(unittest.TestCase):
         self.provider.assert_not_called()
         self.assertEqual(self.graph, before)
 
-    def test_lookup_requires_exact_one_use_consent_and_returns_bound_identity(self):
+    def test_lookup_requires_exact_one_use_native_receipt_and_returns_bound_identity(self):
         proposal = self.prepare()
         base = {'proposalId': proposal['proposalId'], 'disclosureVersion': 1}
-        self.assertEqual(self.request('/api/pubchem/lookup', dict(base, consent=False))[0], 422)
+        self.assertEqual(self.request('/api/pubchem/lookup', dict(base, consent=True))[0], 422)
+        self.assertEqual(self.request('/api/pubchem/lookup', dict(base, consentReceipt='0' * 64))[0], 403)
         self.provider.assert_not_called()
-        status, result = self.request('/api/pubchem/lookup', dict(base, consent=True))
+        authorization = self.authorize(proposal)
+        request = dict(base, consentReceipt=authorization['consentReceipt'])
+        status, result = self.request('/api/pubchem/lookup', request)
         self.assertEqual(status, 200)
         self.assertEqual(result['inputIdentity'], proposal['inputIdentity'])
         self.assertEqual(result['name'], 'ethanol')
-        self.assertEqual(self.request('/api/pubchem/lookup', dict(base, consent=True))[0], 409)
+        self.assertEqual(self.request('/api/pubchem/lookup', request)[0], 409)
         self.provider.assert_called_once()
 
     def test_existing_authentication_guards_apply_before_preparation(self):
@@ -77,9 +83,11 @@ class PubChemServerTests(unittest.TestCase):
 
     def test_declining_a_review_prevents_later_upload(self):
         proposal = self.prepare()
+        authorization = self.authorize(proposal)
         self.assertEqual(self.request('/api/pubchem/cancel', {'proposalId': proposal['proposalId']})[0], 200)
         status, _ = self.request('/api/pubchem/lookup', {'proposalId': proposal['proposalId'],
-                                                       'consent': True, 'disclosureVersion': 1})
+                                                       'consentReceipt': authorization['consentReceipt'],
+                                                       'disclosureVersion': 1})
         self.assertEqual(status, 409)
         self.provider.assert_not_called()
 
@@ -91,9 +99,11 @@ class PubChemServerTests(unittest.TestCase):
             return {'status': 'matched', 'name': 'late'}
         self.provider.side_effect = pending
         proposal = self.prepare()
+        authorization = self.authorize(proposal)
         outcome = []
         thread = threading.Thread(target=lambda: outcome.append(self.request('/api/pubchem/lookup',
-            {'proposalId': proposal['proposalId'], 'consent': True, 'disclosureVersion': 1})))
+            {'proposalId': proposal['proposalId'], 'consentReceipt': authorization['consentReceipt'],
+             'disclosureVersion': 1})))
         thread.start()
         try:
             self.assertTrue(entered.wait(3))
@@ -115,9 +125,11 @@ class PubChemServerTests(unittest.TestCase):
                 timeout_seconds=25, cancellation_token=cancellation_token)
         self.provider.side_effect = held
         proposal = self.prepare()
+        authorization = self.authorize(proposal)
         outcome = []
         thread = threading.Thread(target=lambda: outcome.append(self.request('/api/pubchem/lookup',
-            {'proposalId': proposal['proposalId'], 'consent': True, 'disclosureVersion': 1})))
+            {'proposalId': proposal['proposalId'], 'consentReceipt': authorization['consentReceipt'],
+             'disclosureVersion': 1})))
         thread.start()
         try:
             self.assertTrue(entered.wait(3))

@@ -71,14 +71,15 @@ test('real local routes preserve chemical colors and PNG pixels across a display
   });
 
   // Serve actual production routes; stdin provides deterministic owned cleanup.
-  const launch=`import sys,threading\nfrom nivram.server import make_server\nserver=make_server(0)\nthread=threading.Thread(target=server.serve_forever)\nthread.start()\nprint(f'http://127.0.0.1:{server.server_port}/',flush=True)\ntry: sys.stdin.readline()\nfinally:\n server.shutdown()\n server.server_close()\n thread.join(5)\n`;
+  const launch=`import sys,threading\nfrom nivram.server import editor_launch_url,make_server\nserver=make_server(0)\nthread=threading.Thread(target=server.serve_forever)\nthread.start()\nprint(editor_launch_url(server),flush=True)\ntry: sys.stdin.readline()\nfinally:\n server.shutdown()\n server.server_close()\n thread.join(5)\n`;
   serverChild=spawn(python,['-u','-c',launch],{cwd:repository,windowsHide:true,stdio:['pipe','pipe','pipe']});
   let output='',stderr='';serverChild.stderr.on('data',data=>{stderr=(stderr+data).slice(-4000);});
-  const origin=await bounded(new Promise((resolve,reject)=>{
+  const launchUrl=await bounded(new Promise((resolve,reject)=>{
     serverChild.once('error',reject);
     serverChild.once('exit',code=>reject(new Error(`Production server exited ${code}: ${stderr}`)));
-    serverChild.stdout.on('data',data=>{output+=data;const match=output.match(/http:\/\/127\.0\.0\.1:\d+\//);if(match)resolve(match[0]);});
+    serverChild.stdout.on('data',data=>{output+=data;const match=output.match(/http:\/\/127\.0\.0\.1:\d+\/#nivram-session=[A-Za-z0-9_-]{43}/);if(match)resolve(match[0]);});
   }),20000,'Production server startup');
+  const origin=new URL(launchUrl).origin+'/';
   try{
     browserServer=await chromium.launchServer({headless:true,timeout:20000,
       ...(process.env.NIVRAM_BROWSER_EXECUTABLE?{executablePath:process.env.NIVRAM_BROWSER_EXECUTABLE}:{})});
@@ -92,7 +93,7 @@ test('real local routes preserve chemical colors and PNG pixels across a display
     if(url.startsWith(origin)||url.startsWith('blob:')||url.startsWith('data:'))return route.continue();
     const parsed=new URL(url);receipt.externalBlocked.push(parsed.origin+parsed.pathname);return route.abort();
   });
-  await page.goto(origin);
+  await page.goto(launchUrl);
   await page.waitForFunction(()=>window.nivramDocument&&document.querySelector('#request-status').textContent==='Ready');
   receipt.environment={browser:browser.version(),viewport:{width:1366,height:768},devicePixelRatio:await page.evaluate(()=>devicePixelRatio),route:'actual nivram.server',nativeHost:false};
   const originalSynthetic='NCCO.CCCl.CCBr.CCI.CCF.CCS.CCP(C)C.[13CH3][C@@H](O)C(=O)[O-].N[C@H](C)C(=O)O.N[C@@H](C)C(=O)O';

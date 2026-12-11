@@ -234,6 +234,25 @@ class DesktopApi:
         return self._population_exports.save(self._window, kind, payload, session_token,
             getattr(self._server, 'api_token', None), transparent_background)
 
+    def authorize_pubchem(self, proposal_id, session_token):
+        expected = getattr(self._server, 'api_token', None)
+        if (not isinstance(session_token, str) or not isinstance(expected, str)
+                or not 1 <= len(session_token) <= 128 or not 1 <= len(expected) <= 128
+                or not session_token.isascii() or not expected.isascii()
+                or not hmac.compare_digest(session_token, expected)):
+            raise PermissionError('PubChem consent requires the current local editor session.')
+        jobs = getattr(self._server, 'pubchem_jobs', None)
+        if jobs is None or self._window is None:
+            raise RuntimeError('PubChem consent is unavailable outside the native editor.')
+        jobs.require_native_authorization(proposal_id)
+        confirmed = self._window.create_confirmation_dialog(
+            'Send to PubChem?',
+            'Send the exact structure shown in the reviewed request to PubChem? '
+            'Once transmitted, the request cannot be recalled.')
+        if confirmed is not True:
+            return {'status': 'cancelled'}
+        return jobs.authorize(proposal_id)
+
     def inspect_image(self, job_id):
         import webview
         paths = self._window.create_file_dialog(webview.FileDialog.OPEN,
@@ -477,13 +496,14 @@ def main(argv=None):
         from .owned_process_job import OwnedProcessJob
         process_job = OwnedProcessJob.for_current_process()
         import webview
-        from .server import make_server
+        from .server import editor_launch_url, make_server
         server = make_server()
         server.desktop_mode = True
         thread = threading.Thread(target=server.serve_forever, name='nivraM-loopback', daemon=True)
         thread.start()
-        url = f'http://127.0.0.1:{server.server_port}/'
-        with urlopen(url + 'api/status', timeout=5) as response:
+        origin = f'http://127.0.0.1:{server.server_port}/'
+        launch_url = editor_launch_url(server)
+        with urlopen(origin + 'api/status', timeout=5) as response:
             if response.status != 200:
                 raise RuntimeError('The local chemistry service did not become ready.')
         api = DesktopApi(data_dir, preparation_service=server.import_preparation)
@@ -492,16 +512,16 @@ def main(argv=None):
         webview.settings['ALLOW_DOWNLOADS'] = True
         webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = False
         webview.settings['REMOTE_DEBUGGING_PORT'] = None
-        window = webview.create_window('nivraM', url=url, js_api=None,
+        window = webview.create_window('nivraM', url=launch_url, js_api=None,
             width=1280, height=800, min_size=(800, 600),
             hidden=bool(args.smoke_report), background_color='#FFFFFF')
         from .native_bridge import expose_desktop_api
         expose_desktop_api(window, api)
         api._set_window(window)
         from .webview_policy import attach_policy
-        policy = attach_policy(window, url)
+        policy = attach_policy(window, origin)
         from .webview_downloads import attach_downloads
-        downloads = attach_downloads(window, url)
+        downloads = attach_downloads(window, origin)
         api._downloads = downloads
         from .webview_cleanup import ManagedWebViewSession
         session = ManagedWebViewSession(data_dir,
