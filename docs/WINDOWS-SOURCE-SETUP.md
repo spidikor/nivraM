@@ -33,7 +33,7 @@ implicit environment. Do not run the start command if setup returned nonzero.
 Setup verifies exact wheel filename/hash, recipe, upstream lock and the complete
 Windows dependency-lock SHA-256 before reserving that new directory. The lock is
 bound to its exact delivered bytes (including mixed line endings), SHA-256
-`095ca209d4bc98eb266fd999ce8aa181e1a39bb56654ba2176003b51f4f16a91`.
+`843892443ef8c8f230caf784550c3334ba8bab833e6170f8b854b3d6105fa15c`.
 Added packages/options, changed pins and newline conversion are rejected; do not
 update this digest merely to pass. It creates an isolated venv, stages and rechecks
 both the wheel and lock, then installs that explicit local wheel plus the exact
