@@ -21,6 +21,34 @@ READY = 'nivram-source-ready.json'
 WINDOWS_LOCK_SHA256 = '843892443ef8c8f230caf784550c3334ba8bab833e6170f8b854b3d6105fa15c'
 
 
+def unchanged_file_observations(before, opened, after, final, *, windows):
+    """Compare path and descriptor metadata without mixing Windows ctime semantics."""
+    def field(value, name):
+        result = getattr(value, name, None)
+        if not isinstance(result, int):
+            raise RuntimeError('File identity metadata is unavailable.')
+        return result
+
+    def common(value):
+        identity = tuple(field(value, name) for name in
+                         ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns'))
+        if windows:
+            # Windows stat and fstat may expose different meanings of ctime.
+            # Compare the common creation timestamp across APIs; retain both
+            # ctime checks within the respective API. Missing metadata fails closed.
+            if identity[1] == 0:
+                raise RuntimeError('Windows file identity metadata is unavailable.')
+            return (*identity, field(value, 'st_birthtime_ns'))
+        return (*identity, field(value, 'st_ctime_ns'))
+
+    if not common(before) == common(opened) == common(after) == common(final):
+        return False
+    return not windows or (
+        field(before, 'st_ctime_ns') == field(final, 'st_ctime_ns')
+        and field(opened, 'st_ctime_ns') == field(after, 'st_ctime_ns')
+    )
+
+
 def ordinary_sha256(path):
     if path.is_symlink() or path.is_junction():
         raise RuntimeError('Input must be an ordinary file.')
@@ -33,8 +61,8 @@ def ordinary_sha256(path):
         for block in iter(lambda: handle.read(1024 * 1024), b''):
             digest.update(block)
         after = os.fstat(handle.fileno())
-    identity = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
-    if identity(before) != identity(opened) or identity(opened) != identity(after) or identity(after) != identity(path.stat()):
+    final = path.stat()
+    if not unchanged_file_observations(before, opened, after, final, windows=os.name == 'nt'):
         raise RuntimeError('Input changed while being verified.')
     return digest.hexdigest()
 

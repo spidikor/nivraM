@@ -52,6 +52,51 @@ class InterpreterTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError): gate.require_environment()
 
 
+class FileIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.path = SimpleNamespace(st_dev=2, st_ino=7, st_size=431,
+                                    st_mtime_ns=12, st_ctime_ns=19, st_birthtime_ns=5)
+        self.handle = SimpleNamespace(**vars(self.path))
+        self.handle.st_ctime_ns = 23
+
+    def observe(self, before=None, opened=None, after=None, final=None, *, windows=True):
+        return setup.unchanged_file_observations(
+            before or self.path, opened or self.handle,
+            after or self.handle, final or self.path, windows=windows)
+
+    def test_windows_cross_api_ctime_difference_is_not_mutation(self):
+        self.assertTrue(self.observe())
+
+    def test_windows_both_same_api_ctime_changes_rejected(self):
+        changed_path = SimpleNamespace(**vars(self.path))
+        changed_path.st_ctime_ns += 1
+        changed_handle = SimpleNamespace(**vars(self.handle))
+        changed_handle.st_ctime_ns += 1
+        self.assertFalse(self.observe(final=changed_path))
+        self.assertFalse(self.observe(after=changed_handle))
+
+    def test_windows_shared_identity_or_birthtime_change_rejected(self):
+        for name in ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_birthtime_ns'):
+            changed = SimpleNamespace(**vars(self.handle))
+            setattr(changed, name, getattr(changed, name) + 1)
+            with self.subTest(field=name):
+                self.assertFalse(self.observe(opened=changed, after=changed))
+
+    def test_missing_identity_metadata_rejected_at_any_snapshot(self):
+        for field in ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns',
+                      'st_ctime_ns', 'st_birthtime_ns'):
+            for label, value in [('before', self.path), ('opened', self.handle),
+                                 ('after', self.handle), ('final', self.path)]:
+                missing = SimpleNamespace(**vars(value))
+                setattr(missing, field, 0 if field == 'st_ino' else None)
+                with self.subTest(missing=field, snapshot=label), self.assertRaises(RuntimeError):
+                    self.observe(**{label: missing})
+
+    def test_nonwindows_cross_api_ctime_must_still_match(self):
+        self.assertFalse(self.observe(windows=False))
+        self.assertTrue(self.observe(opened=self.path, after=self.path, windows=False))
+
+
 class SetupTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
